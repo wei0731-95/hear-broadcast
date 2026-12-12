@@ -236,8 +236,8 @@ function Rx({ data }: { data: AppData }) {
         title={
           PASSENGER_ONLY
             ? settings.lang === 'en'
-              ? 'Live Captions'
-              : '即時字幕'
+              ? 'Announcement Captions'
+              : '廣播字幕'
             : settings.lang === 'en'
               ? 'Passenger'
               : '乘客端'
