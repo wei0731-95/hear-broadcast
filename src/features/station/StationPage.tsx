@@ -326,7 +326,7 @@ function StationConsole({ data }: { data: AppData }) {
               const choices = paramChoices(tpl, p.key, station);
               return (
                 <label className="field" key={p.key}>
-                  {p.label}（{p.key}）
+                  {p.label}
                   {choices ? (
                     <select
                       value={params[p.key]}
@@ -398,11 +398,6 @@ function StationConsole({ data }: { data: AppData }) {
             </tbody>
           </table>
         )}
-        <p className="small muted">
-          封包 {payloadLen} bytes・每次約 {dur.toFixed(2)} 秒・{cfg.f0 / 1000} kHz{' '}
-          {s.mode === 'standard' ? '標準' : '穩定'}模式
-          {s.repeats === 2 ? '・送 2 次' : ''}
-        </p>
         <div className="row">
           <button
             className="primary big"
@@ -490,6 +485,12 @@ function StationConsole({ data }: { data: AppData }) {
           {s.mode === 'standard' ? '標準' : '穩定'}・音量 {s.amp.toFixed(2)}）
         </summary>
         <div className="stack" style={{ marginTop: 12 }}>
+          {/* 封包技術資訊：站務日常操作用不到，收在輸出設定裡 */}
+          <p className="small muted" style={{ margin: 0 }}>
+            目前廣播：封包 {payloadLen} bytes・每次約 {dur.toFixed(2)} 秒・{cfg.f0 / 1000} kHz{' '}
+            {s.mode === 'standard' ? '標準' : '穩定'}模式
+            {s.repeats === 2 ? '・送 2 次' : ''}
+          </p>
           <label className="field">
             車站
             <select value={s.stationId} onChange={(e) => set({ stationId: Number(e.target.value) })}>
