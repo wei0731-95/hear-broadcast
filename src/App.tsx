@@ -2,20 +2,32 @@ import { lazy, Suspense } from 'react';
 import { DataProvider } from './app/data.tsx';
 import { useRoute } from './app/ui.tsx';
 
-const RxPage = lazy(() => import('./features/rx/RxPage.tsx'));
-const StationPage = lazy(() => import('./features/station/StationPage.tsx'));
-const AdminPage = lazy(() => import('./features/admin/AdminPage.tsx'));
-const LabPage = lazy(() => import('./features/lab/LabPage.tsx'));
+/**
+ * 建置目標：
+ *   VITE_APP=passenger → 只有乘客端（手機），沒有任何站務入口
+ *   VITE_APP=station   → 只有站務端（筆電）：發送廣播／模板管理／硬體診斷
+ *   未設定             → 開發用，全部頁面都在
+ */
+const APP = import.meta.env.VITE_APP as 'passenger' | 'station' | undefined;
+
+const Empty = () => null;
+const RxPage = APP === 'station' ? Empty : lazy(() => import('./features/rx/RxPage.tsx'));
+const StationPage = APP === 'passenger' ? Empty : lazy(() => import('./features/station/StationPage.tsx'));
+const AdminPage = APP === 'passenger' ? Empty : lazy(() => import('./features/admin/AdminPage.tsx'));
+const LabPage = APP === 'passenger' ? Empty : lazy(() => import('./features/lab/LabPage.tsx'));
 
 const STAFF_NAV = [
-  ['/station', '站務發送端'],
+  ['/station', '發送廣播'],
   ['/admin', '模板管理'],
   ['/lab', '硬體診斷'],
-  ['/rx', '乘客端'],
+  ...(APP === 'station' ? [] : ([['/rx', '乘客端']] as const)),
 ] as const;
 
 export default function App() {
-  const route = useRoute();
+  const raw = useRoute();
+  // 乘客版一律顯示乘客端；站務版預設進發送廣播
+  const route =
+    APP === 'passenger' ? '/rx' : APP === 'station' && (raw === '/' || raw === '/rx') ? '/station' : raw;
   const isRx = route === '/' || route === '/rx';
 
   const page =
@@ -67,7 +79,15 @@ export default function App() {
                 flexShrink: 0,
               }}
             >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+              >
                 <path d="M12 4v16" />
                 <path d="M8 8v8" />
                 <path d="M16 8v8" />
@@ -76,10 +96,26 @@ export default function App() {
               </svg>
             </div>
             <div>
-              <h1 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: '#f8fafc', letterSpacing: '0.03em', lineHeight: 1.25 }}>
+              <h1
+                style={{
+                  margin: 0,
+                  fontSize: '1.15rem',
+                  fontWeight: 800,
+                  color: '#f8fafc',
+                  letterSpacing: '0.03em',
+                  lineHeight: 1.25,
+                }}
+              >
                 聽見廣播
               </h1>
-              <p style={{ margin: 0, fontSize: '0.76rem', color: '#94a3b8', lineHeight: 1.3 }}>
+              <p
+                style={{
+                  margin: 0,
+                  fontSize: '0.76rem',
+                  color: '#94a3b8',
+                  lineHeight: 1.3,
+                }}
+              >
                 車站無障礙即時字幕
               </p>
             </div>
@@ -87,7 +123,7 @@ export default function App() {
         </header>
       ) : (
         <header className="top">
-          <span className="logo">聽見廣播</span>
+          <span className="logo">聽見廣播・站務</span>
           <nav aria-label="主選單">
             {STAFF_NAV.map(([path, label]) => (
               <a key={path} href={`#${path}`} aria-current={route === path ? 'page' : undefined}>

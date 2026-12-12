@@ -6,9 +6,16 @@ import { VitePWA } from 'vite-plugin-pwa';
 // 部署到 GitHub Pages 時 base 是 /hear-broadcast/；Docker 與本機用 /。以 VITE_BASE 覆寫。
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
-  const base = env.VITE_BASE ?? '/';
+  // `vite build --mode passenger|station` 決定建置哪一端（也可用 VITE_APP 覆寫）
+  const app = (env.VITE_APP || (mode === 'passenger' || mode === 'station' ? mode : undefined)) as
+    'passenger' | 'station' | undefined;
+  // 分開建置時用相對路徑，放在伺服器任何子目錄都能跑
+  const base = env.VITE_BASE ?? (app ? './' : '/');
+  const isStation = app === 'station';
   return {
     base,
+    define: { 'import.meta.env.VITE_APP': JSON.stringify(app ?? '') },
+    build: { outDir: app ? `dist-${app}` : 'dist', emptyOutDir: true },
     plugins: [
       react(),
       // npm run dev:https：自簽憑證，讓同一個區網的手機也能用麥克風（瀏覽器需按「繼續前往」）
@@ -17,19 +24,29 @@ export default defineConfig(({ mode }) => {
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg'],
         manifest: {
-          name: '聽見廣播 Hear Broadcast',
-          short_name: '聽見廣播',
+          name: isStation ? '聽見廣播・站務端' : '聽見廣播 Hear Broadcast',
+          short_name: isStation ? '聽見廣播站務' : '聽見廣播',
           description: '用車站喇叭送出人耳聽不到的高頻聲波，手機即時顯示多語字幕',
           lang: 'zh-Hant-TW',
           theme_color: '#0b3d91',
           background_color: '#0b1220',
           display: 'standalone',
-          start_url: './#/rx',
+          start_url: isStation ? './#/station' : './#/rx',
           scope: './',
           icons: [
-            { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+            {
+              src: 'icon.svg',
+              sizes: 'any',
+              type: 'image/svg+xml',
+              purpose: 'any',
+            },
             { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
-            { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+            {
+              src: 'icon-512.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'any maskable',
+            },
           ],
         },
         workbox: {

@@ -341,9 +341,7 @@ function Rx({ data }: { data: AppData }) {
                   {tr.text}
                 </div>
                 <div className="meta">
-                  {clock(latest.at)}・{platformLabel(latest.msg.platform)}・{t.fixed(latest.meta.fixed)}
-                  {latest.meta.combined ? `・${t.combined}` : ''}
-                  {tr.needsReview ? `・${t.needsReview}` : ''}
+                  {clock(latest.at)}・{platformLabel(latest.msg.platform)}
                 </div>
               </>
             );
@@ -469,9 +467,7 @@ function Rx({ data }: { data: AppData }) {
                 <li key={a.id} data-testid="history-item" data-shown={a.shown}>
                   {a.meta.emergency && <span className="badge emg">{t.emergency}</span>} {tr.text}
                   <div className="small muted">
-                    {clock(a.at)}・{platformLabel(a.msg.platform)}・seq {a.msg.seq}
-                    {!a.shown && `・${t.hidden}`}
-                    {tr.needsReview && <span className="badge review">{t.needsReview}</span>}
+                    {clock(a.at)}・{platformLabel(a.msg.platform)}
                   </div>
                 </li>
               );
