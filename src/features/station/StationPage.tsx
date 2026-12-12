@@ -52,7 +52,11 @@ const PHASE_LABEL: Record<Phase, string> = {
   gap: '間隔',
   repeat: '第二次高頻訊號（重送）',
 };
-const ROUTE_LABEL: Record<Route, string> = { left: '左聲道', right: '右聲道', both: '雙聲道' };
+const ROUTE_LABEL: Record<Route, string> = {
+  left: '左聲道',
+  right: '右聲道',
+  both: '雙聲道',
+};
 
 interface LogEntry {
   at: number;
@@ -125,12 +129,20 @@ function StationConsole({ data }: { data: AppData }) {
   const chooseTemplate = (id: number) => {
     setTplId(id);
     const t = data.pack.templates.find((x) => x.id === id);
-    if (t) setParams({ p1: defaultParam(t, 'p1', station), p2: defaultParam(t, 'p2', station) });
+    if (t)
+      setParams({
+        p1: defaultParam(t, 'p1', station),
+        p2: defaultParam(t, 'p2', station),
+      });
   };
 
   /** 目前編輯中的訊息（不含 seq） */
   const draft = useMemo((): { msg: Message; zh: string } | null => {
-    const header = { stationId: station?.stationId ?? 0, platform: target, seq: 0 };
+    const header = {
+      stationId: station?.stationId ?? 0,
+      platform: target,
+      seq: 0,
+    };
     if (tab === 'template') {
       if (!tpl) return null;
       return {
@@ -139,7 +151,10 @@ function StationConsole({ data }: { data: AppData }) {
       };
     }
     if (!text.trim() || utf8Length(text) > MAX_TEXT_BYTES) return null;
-    return { msg: new TextSource().build({ text: text.trim() }, header), zh: text.trim() };
+    return {
+      msg: new TextSource().build({ text: text.trim() }, header),
+      zh: text.trim(),
+    };
   }, [tab, tpl, params, text, target, station, data.pack.packVersion]);
 
   const payloadLen = draft ? encodeMessage(draft.msg).length : 0;
@@ -180,7 +195,12 @@ function StationConsole({ data }: { data: AppData }) {
     try {
       const full = { ...msg, seq: nextSeq() } as Message;
       const job = makeJob(full, zh);
-      jobMeta.current.set(job.id, { at: nowMs(), platform: full.platform, content: zh, seq: full.seq });
+      jobMeta.current.set(job.id, {
+        at: nowMs(),
+        platform: full.platform,
+        content: zh,
+        seq: full.seq,
+      });
       playerRef.current?.enqueue(job);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -195,7 +215,10 @@ function StationConsole({ data }: { data: AppData }) {
   const sendEmergency = (templateId: number) => {
     const t = data.pack.templates.find((x) => x.id === templateId);
     if (!t) return setError(`模板庫中找不到緊急模板 #${templateId}`);
-    const p = { p1: t.params.some((x) => x.type === 'exit') ? exitId : 0, p2: 0 };
+    const p = {
+      p1: t.params.some((x) => x.type === 'exit') ? exitId : 0,
+      p2: 0,
+    };
     const msg = new TemplateSource(data.pack.packVersion).build(
       { template: t, ...p },
       { stationId: station?.stationId ?? 0, platform: 0, seq: 0 },
@@ -234,7 +257,7 @@ function StationConsole({ data }: { data: AppData }) {
   return (
     <>
       <PageHead
-        title="站務端"
+        title="發送廣播"
         sub="選好月台與模板，按下播出：叮咚聲、高頻訊號和語音廣播會依序送出。"
         art="job_ekiin_man"
       />
@@ -250,9 +273,224 @@ function StationConsole({ data }: { data: AppData }) {
         </div>
       )}
 
+      <section className="card stack" aria-label="編輯廣播">
+        <h2>廣播內容</h2>
+        <div role="radiogroup" aria-label="目標" className="row">
+          <strong>目標：</strong>
+          {platforms.map((p) => (
+            <button key={p} aria-pressed={target === p} onClick={() => setTarget(p)}>
+              第 {p} 月台（{ROUTE_LABEL[s.routes[String(p)] ?? 'both']}）
+            </button>
+          ))}
+          <button aria-pressed={target === 0} onClick={() => setTarget(0)}>
+            全站（{ROUTE_LABEL[s.routes['0'] ?? 'both']}）
+          </button>
+        </div>
+        <div role="tablist" className="row">
+          <button
+            role="tab"
+            aria-selected={tab === 'template'}
+            aria-pressed={tab === 'template'}
+            onClick={() => setTab('template')}
+          >
+            模板
+          </button>
+          <button
+            role="tab"
+            aria-selected={tab === 'text'}
+            aria-pressed={tab === 'text'}
+            onClick={() => setTab('text')}
+          >
+            自由文字
+          </button>
+        </div>
+
+        {tab === 'template' ? (
+          <div className="stack">
+            <label className="field">
+              模板
+              <select
+                value={tplId}
+                onChange={(e) => chooseTemplate(Number(e.target.value))}
+                data-testid="template-select"
+              >
+                {data.pack.templates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    #{t.id} {t.name}
+                    {t.category === 'emergency' ? '（緊急）' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {tpl?.params.map((p) => {
+              const choices = paramChoices(tpl, p.key, station);
+              return (
+                <label className="field" key={p.key}>
+                  {p.label}
+                  {choices ? (
+                    <select
+                      value={params[p.key]}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          [p.key]: Number(e.target.value),
+                        })
+                      }
+                    >
+                      {choices.map((c) => (
+                        <option key={c.value} value={c.value}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="number"
+                      min={p.type === 'number' ? p.min : 0}
+                      max={p.type === 'number' ? p.max : 255}
+                      value={params[p.key]}
+                      onChange={(e) => {
+                        const v = Math.round(Number(e.target.value));
+                        const lo = p.type === 'number' ? p.min : 0;
+                        const hi = p.type === 'number' ? p.max : 255;
+                        setParams({
+                          ...params,
+                          [p.key]: Math.max(lo, Math.min(hi, isNaN(v) ? lo : v)),
+                        });
+                      }}
+                    />
+                  )}
+                </label>
+              );
+            })}
+          </div>
+        ) : (
+          <label className="field">
+            自由文字（剩餘 {MAX_TEXT_BYTES - utf8Length(text)} bytes；中文每字 3 bytes）
+            <textarea
+              value={text}
+              maxLength={MAX_TEXT_BYTES}
+              onChange={(e) => {
+                if (utf8Length(e.target.value) <= MAX_TEXT_BYTES) setText(e.target.value);
+              }}
+              aria-describedby="text-hint"
+            />
+            <span className="hint" id="text-hint">
+              自由文字不經模板翻譯，乘客端以原文顯示。
+            </span>
+          </label>
+        )}
+
+        {draft && tab === 'template' && tpl && (
+          <table aria-label="6 種語言預覽">
+            <tbody>
+              {LANGS.map((l) => (
+                <tr key={l}>
+                  <th scope="row" style={{ width: 90 }}>
+                    {LANG_LABELS[l]}
+                  </th>
+                  <td>
+                    {renderTemplate(tpl, params, station, l)}{' '}
+                    {tpl.needsReview[l] && <span className="badge review">待校對</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <div className="row">
+          <button
+            className="primary big"
+            style={{ width: 'auto' }}
+            onClick={sendDraft}
+            disabled={!draft}
+            data-testid="send"
+          >
+            播放廣播
+          </button>
+          <button onClick={downloadWav} disabled={!draft}>
+            下載 WAV（雙聲道）
+          </button>
+        </div>
+      </section>
+
       <div className="grid two">
-        <section className="card stack" aria-label="輸出設定">
-          <h2>輸出設定</h2>
+        <section className="card stack" aria-label="緊急廣播">
+          <h2>緊急廣播（全站）</h2>
+          <label className="field">
+            疏散出口
+            <select value={exitId} onChange={(e) => setExitId(Number(e.target.value))}>
+              {station?.exits.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name.zh}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="row">
+            <button className="danger" onClick={() => sendEmergency(10)}>
+              緊急疏散
+            </button>
+            <button className="danger" onClick={() => sendEmergency(11)}>
+              地震警報
+            </button>
+            <button className="danger" onClick={() => sendEmergency(12)}>
+              火災
+            </button>
+          </div>
+        </section>
+        <section className="card stack" aria-label="播放佇列">
+          <h2>播放佇列</h2>
+          {cur ? (
+            <div className="stack" aria-live="polite">
+              <div>
+                正在播放：<strong>{cur.job.label}</strong>
+              </div>
+              <div className="small">
+                {PHASE_LABEL[cur.phase]}・{ROUTE_LABEL[cur.job.route]}
+              </div>
+              <div
+                className="progress"
+                role="progressbar"
+                aria-valuenow={Math.round(cur.progress * 100)}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <div style={{ width: `${cur.progress * 100}%` }} />
+              </div>
+            </div>
+          ) : (
+            <p className="muted">目前沒有播放</p>
+          )}
+          {player.notice && <p className="warn">{player.notice}</p>}
+          {player.queue.length > 0 && (
+            <ol className="log">
+              {player.queue.map((j) => (
+                <li key={j.id} className="row" style={{ justifyContent: 'space-between' }}>
+                  <span>{j.label}</span>
+                  <button onClick={() => playerRef.current?.remove(j.id)}>移除</button>
+                </li>
+              ))}
+            </ol>
+          )}
+          <button onClick={() => playerRef.current?.stopAll()} disabled={!cur && !player.queue.length}>
+            停止並清空佇列
+          </button>
+        </section>
+      </div>
+
+      <details className="card" aria-label="輸出設定">
+        <summary style={{ cursor: 'pointer', fontWeight: 700 }}>
+          輸出設定（{station?.name.zh}・{s.f0 / 1000} kHz・
+          {s.mode === 'standard' ? '標準' : '穩定'}・音量 {s.amp.toFixed(2)}）
+        </summary>
+        <div className="stack" style={{ marginTop: 12 }}>
+          {/* 封包技術資訊：站務日常操作用不到，收在輸出設定裡 */}
+          <p className="small muted" style={{ margin: 0 }}>
+            目前廣播：封包 {payloadLen} bytes・每次約 {dur.toFixed(2)} 秒・{cfg.f0 / 1000} kHz{' '}
+            {s.mode === 'standard' ? '標準' : '穩定'}模式
+            {s.repeats === 2 ? '・送 2 次' : ''}
+          </p>
           <label className="field">
             車站
             <select value={s.stationId} onChange={(e) => set({ stationId: Number(e.target.value) })}>
@@ -337,7 +575,14 @@ function StationConsole({ data }: { data: AppData }) {
                     <select
                       aria-label={`${p === 0 ? '全站' : `第 ${p} 月台`}的聲道`}
                       value={s.routes[String(p)] ?? 'both'}
-                      onChange={(e) => set({ routes: { ...s.routes, [String(p)]: e.target.value as Route } })}
+                      onChange={(e) =>
+                        set({
+                          routes: {
+                            ...s.routes,
+                            [String(p)]: e.target.value as Route,
+                          },
+                        })
+                      }
                     >
                       {(['left', 'right', 'both'] as Route[]).map((r) => (
                         <option key={r} value={r}>
@@ -355,208 +600,8 @@ function StationConsole({ data }: { data: AppData }) {
               ? `低頻洩漏：16 kHz 以下 ${player.leakage.below16kDb.toFixed(0)} dB、18 kHz 以下 ${player.leakage.below18kDb.toFixed(0)} dB ${player.leakage.pass ? '✓' : '✗'}`
               : '低頻洩漏：每次播放前自動檢查'}
           </p>
-        </section>
-
-        <section className="card stack" aria-label="緊急廣播">
-          <h2>緊急廣播（全站）</h2>
-          <label className="field">
-            疏散出口
-            <select value={exitId} onChange={(e) => setExitId(Number(e.target.value))}>
-              {station?.exits.map((x) => (
-                <option key={x.id} value={x.id}>
-                  {x.name.zh}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="row">
-            <button className="danger" onClick={() => sendEmergency(10)}>
-              緊急疏散
-            </button>
-            <button className="danger" onClick={() => sendEmergency(11)}>
-              地震警報
-            </button>
-            <button className="danger" onClick={() => sendEmergency(12)}>
-              火災
-            </button>
-          </div>
-          <h2 style={{ marginTop: 16 }}>播放佇列</h2>
-          {cur ? (
-            <div className="stack" aria-live="polite">
-              <div>
-                正在播放：<strong>{cur.job.label}</strong>
-              </div>
-              <div className="small">
-                {PHASE_LABEL[cur.phase]}・{ROUTE_LABEL[cur.job.route]}
-              </div>
-              <div
-                className="progress"
-                role="progressbar"
-                aria-valuenow={Math.round(cur.progress * 100)}
-                aria-valuemin={0}
-                aria-valuemax={100}
-              >
-                <div style={{ width: `${cur.progress * 100}%` }} />
-              </div>
-            </div>
-          ) : (
-            <p className="muted">目前沒有播放</p>
-          )}
-          {player.notice && <p className="warn">{player.notice}</p>}
-          {player.queue.length > 0 && (
-            <ol className="log">
-              {player.queue.map((j) => (
-                <li key={j.id} className="row" style={{ justifyContent: 'space-between' }}>
-                  <span>{j.label}</span>
-                  <button onClick={() => playerRef.current?.remove(j.id)}>移除</button>
-                </li>
-              ))}
-            </ol>
-          )}
-          <button onClick={() => playerRef.current?.stopAll()} disabled={!cur && !player.queue.length}>
-            停止並清空佇列
-          </button>
-        </section>
-      </div>
-
-      <section className="card stack" aria-label="編輯廣播">
-        <h2>廣播內容</h2>
-        <div role="radiogroup" aria-label="目標" className="row">
-          <strong>目標：</strong>
-          {platforms.map((p) => (
-            <button key={p} aria-pressed={target === p} onClick={() => setTarget(p)}>
-              第 {p} 月台（{ROUTE_LABEL[s.routes[String(p)] ?? 'both']}）
-            </button>
-          ))}
-          <button aria-pressed={target === 0} onClick={() => setTarget(0)}>
-            全站（{ROUTE_LABEL[s.routes['0'] ?? 'both']}）
-          </button>
         </div>
-        <div role="tablist" className="row">
-          <button
-            role="tab"
-            aria-selected={tab === 'template'}
-            aria-pressed={tab === 'template'}
-            onClick={() => setTab('template')}
-          >
-            模板
-          </button>
-          <button
-            role="tab"
-            aria-selected={tab === 'text'}
-            aria-pressed={tab === 'text'}
-            onClick={() => setTab('text')}
-          >
-            自由文字
-          </button>
-        </div>
-
-        {tab === 'template' ? (
-          <div className="stack">
-            <label className="field">
-              模板
-              <select
-                value={tplId}
-                onChange={(e) => chooseTemplate(Number(e.target.value))}
-                data-testid="template-select"
-              >
-                {data.pack.templates.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    #{t.id} {t.name}
-                    {t.category === 'emergency' ? '（緊急）' : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {tpl?.params.map((p) => {
-              const choices = paramChoices(tpl, p.key, station);
-              return (
-                <label className="field" key={p.key}>
-                  {p.label}（{p.key}）
-                  {choices ? (
-                    <select
-                      value={params[p.key]}
-                      onChange={(e) => setParams({ ...params, [p.key]: Number(e.target.value) })}
-                    >
-                      {choices.map((c) => (
-                        <option key={c.value} value={c.value}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      type="number"
-                      min={p.type === 'number' ? p.min : 0}
-                      max={p.type === 'number' ? p.max : 255}
-                      value={params[p.key]}
-                      onChange={(e) => {
-                        const v = Math.round(Number(e.target.value));
-                        const lo = p.type === 'number' ? p.min : 0;
-                        const hi = p.type === 'number' ? p.max : 255;
-                        setParams({ ...params, [p.key]: Math.max(lo, Math.min(hi, isNaN(v) ? lo : v)) });
-                      }}
-                    />
-                  )}
-                </label>
-              );
-            })}
-          </div>
-        ) : (
-          <label className="field">
-            自由文字（剩餘 {MAX_TEXT_BYTES - utf8Length(text)} bytes；中文每字 3 bytes）
-            <textarea
-              value={text}
-              maxLength={MAX_TEXT_BYTES}
-              onChange={(e) => {
-                if (utf8Length(e.target.value) <= MAX_TEXT_BYTES) setText(e.target.value);
-              }}
-              aria-describedby="text-hint"
-            />
-            <span className="hint" id="text-hint">
-              自由文字不經模板翻譯，乘客端以原文顯示。
-            </span>
-          </label>
-        )}
-
-        {draft && tab === 'template' && tpl && (
-          <table aria-label="6 種語言預覽">
-            <tbody>
-              {LANGS.map((l) => (
-                <tr key={l}>
-                  <th scope="row" style={{ width: 90 }}>
-                    {LANG_LABELS[l]}
-                  </th>
-                  <td>
-                    {renderTemplate(tpl, params, station, l)}{' '}
-                    {tpl.needsReview[l] && <span className="badge review">待校對</span>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        <p className="small muted">
-          封包 {payloadLen} bytes・每次約 {dur.toFixed(2)} 秒・{cfg.f0 / 1000} kHz{' '}
-          {s.mode === 'standard' ? '標準' : '穩定'}模式
-          {s.repeats === 2 ? '・送 2 次' : ''}
-        </p>
-        <div className="row">
-          <button
-            className="primary big"
-            style={{ width: 'auto' }}
-            onClick={sendDraft}
-            disabled={!draft}
-            data-testid="send"
-          >
-            播放廣播
-          </button>
-          <button onClick={downloadWav} disabled={!draft}>
-            下載 WAV（雙聲道）
-          </button>
-        </div>
-      </section>
-
+      </details>
       <section className="card" aria-label="廣播紀錄">
         <h2>廣播紀錄</h2>
         {log.length === 0 ? (
@@ -568,7 +613,6 @@ function StationConsole({ data }: { data: AppData }) {
                 <th>時間</th>
                 <th>月台</th>
                 <th>內容</th>
-                <th>seq</th>
               </tr>
             </thead>
             <tbody>
@@ -580,7 +624,6 @@ function StationConsole({ data }: { data: AppData }) {
                     {l.content}
                     {l.error && <div className="error small">{l.error}</div>}
                   </td>
-                  <td>{l.seq}</td>
                 </tr>
               ))}
             </tbody>

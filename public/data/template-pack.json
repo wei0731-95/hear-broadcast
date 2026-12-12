@@ -277,7 +277,7 @@
         }
       ],
       "text": {
-        "zh": "緊急狀況！請保持冷靜，依站務人員指示立即往{p1}疏散。",
+        "zh": "緊急狀況！請保持冷靜，依站務人員指示立即往 {p1}疏散。",
         "en": "Emergency! Please stay calm and evacuate immediately via {p1}, following staff instructions.",
         "ja": "緊急事態です！落ち着いて、係員の指示に従い、ただちに{p1}から避難してください。",
         "ko": "비상 상황입니다! 침착하게 직원의 안내에 따라 즉시 {p1}로 대피하십시오.",
@@ -327,7 +327,7 @@
         }
       ],
       "text": {
-        "zh": "火災警報！請以手帕掩住口鼻、壓低身體，依指示往{p1}疏散，切勿使用電梯。",
+        "zh": "火災警報！請以手帕掩住口鼻、壓低身體，依指示往 {p1}疏散，切勿使用電梯。",
         "en": "Fire alarm! Cover your nose and mouth, stay low, and evacuate via {p1} as instructed. Do not use the elevators.",
         "ja": "火災警報です！ハンカチで口と鼻を覆い、姿勢を低くして、指示に従い{p1}から避難してください。エレベーターは使用しないでください。",
         "ko": "화재 경보입니다! 손수건으로 코와 입을 막고 자세를 낮춰 안내에 따라 {p1}로 대피하십시오. 엘리베이터는 절대 이용하지 마십시오.",

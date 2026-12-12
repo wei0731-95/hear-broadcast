@@ -1,5 +1,5 @@
 /**
- * 乘客端（#/rx）：一鍵開始接收 → 字幕看板（依手機語言自動選字幕語言）、月台判斷、緊急畫面、歷史紀錄。
+ * 乘客端（#/ 或 #/rx）：一鍵開始接收 → 字幕看板（依手機語言自動選字幕語言）、月台判斷、緊急畫面、歷史紀錄。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WithData, type AppData } from '../../app/data.tsx';
@@ -54,6 +54,12 @@ interface InboxView {
   platform: number | null;
 }
 
+/**
+ * 乘客版（build:passenger）只給一般乘客看：不顯示頻段、同步分數、成功／失敗次數等工程數據。
+ * 開發模式與完整建置照常顯示，方便現場講解與 E2E 測試。
+ */
+const PASSENGER_ONLY = import.meta.env.VITE_APP === 'passenger';
+
 const modeName = (c: ModemConfig, t: (typeof UI)['zh']) => (c.ts === MODES.standard ? t.standard : t.stable);
 
 function Rx({ data }: { data: AppData }) {
@@ -70,6 +76,7 @@ function Rx({ data }: { data: AppData }) {
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [level, setLevel] = useState<LevelInfo | null>(null);
+  const [volume, setVolume] = useState(0);
   const [locked, setLocked] = useState<ModemConfig | null>(null);
   const [latest, setLatest] = useState<Announcement | null>(null);
   const [flash, setFlash] = useState(0);
@@ -159,6 +166,7 @@ function Rx({ data }: { data: AppData }) {
     const p = new ReceiverPipeline({
       onEvent: (ev) => onEventRef.current(ev),
       onLevel: setLevel,
+      onVolume: setVolume,
       onLock: setLocked,
       onError: (m) => setError(m),
     });
@@ -183,6 +191,7 @@ function Rx({ data }: { data: AppData }) {
     releaseWake.current = null;
     setRunning(false);
     setLevel(null);
+    setVolume(0);
   };
 
   useEffect(
@@ -213,9 +222,27 @@ function Rx({ data }: { data: AppData }) {
     ? `${t.locked} ${locked.f0 / 1000} kHz・${modeName(locked, t)}${locked.f0 === LOW_BAND_F0 ? `（${t.lowBand}）` : ''}`
     : t.scanning;
 
+  // 將麥克風 RMS 轉換為 dBFS（-58 dB 安靜室內 → -18 dB 正常說話）
+  const db = 20 * Math.log10(Math.max(volume, 1e-5));
+  const micNorm = Math.min(1, Math.max(0, (db + 58) / 40));
+  const barMultipliers = [0.55, 0.85, 1.0, 0.78, 0.5];
+
+  const fontLabels: Record<1 | 2 | 3, string> =
+    settings.lang === 'en' ? { 1: 'Small', 2: 'Medium', 3: 'Large' } : { 1: '標準', 2: '放大', 3: '特大' };
+
   return (
     <div className="rx" lang={LANG_TAGS[settings.lang]}>
-      <PageHead title={settings.lang === 'en' ? 'Passenger' : '乘客端'} />
+      <PageHead
+        title={
+          PASSENGER_ONLY
+            ? settings.lang === 'en'
+              ? 'Announcement Captions'
+              : '廣播字幕'
+            : settings.lang === 'en'
+              ? 'Passenger'
+              : '乘客端'
+        }
+      />
 
       {/* 一鍵啟動卡片：乘客無需任何設定即可直接點擊接收 */}
       {!running ? (
@@ -235,11 +262,40 @@ function Rx({ data }: { data: AppData }) {
         </div>
       ) : (
         <div className="card stack">
-          <div className="row" style={{ justifyContent: 'space-between' }}>
-            <span className="live">{t.listening}</span>
+          <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="row" style={{ alignItems: 'center', gap: 10 }}>
+              <span className="live">{t.listening}</span>
+              {/* 5 格環境音浪指示條（一般說話與環境音即可即時跳動） */}
+              <div
+                aria-hidden="true"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 3,
+                  height: 18,
+                  padding: '0 4px',
+                }}
+              >
+                {barMultipliers.map((mult, idx) => {
+                  const h = Math.round(4 + micNorm * mult * 14);
+                  return (
+                    <span
+                      key={idx}
+                      style={{
+                        width: 3,
+                        height: `${h}px`,
+                        borderRadius: 999,
+                        background: micNorm > 0.08 ? '#34d399' : '#475569',
+                        transition: 'height 0.08s ease-out, background-color 0.15s ease',
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
             <button onClick={stop}>{t.stop}</button>
           </div>
-          {/* 月台判斷與收訊狀態固定顯示在主畫面（需求第 4 節）；工程數據在「進階」 */}
+
           <div className="status" aria-label={t.statusLabel} data-testid="status">
             <span data-testid="platform-status">
               <b>
@@ -252,9 +308,11 @@ function Rx({ data }: { data: AppData }) {
               {t.station}：
               <b>{station ? station.name[settings.lang] : (view.stationId ?? t.unknownStation)}</b>
             </span>
-            <span>
-              {t.band}：<b data-testid="band">{bandText}</b>
-            </span>
+            {!PASSENGER_ONLY && (
+              <span>
+                {t.band}：<b data-testid="band">{bandText}</b>
+              </span>
+            )}
           </div>
           <p className="small muted" style={{ margin: 0 }}>
             {t.keepOpen}
@@ -273,6 +331,7 @@ function Rx({ data }: { data: AppData }) {
         </p>
       )}
 
+      {/* 核心字幕看板 */}
       <section
         key={flash}
         className={`board fs-${settings.fontSize} ${flash ? 'flash' : ''}`}
@@ -291,14 +350,10 @@ function Rx({ data }: { data: AppData }) {
                   <span className="label">{p === 0 ? t.latest : `${t.platform}・${t.latest}`}</span>
                   <time>{clock(latest.at)}</time>
                 </div>
+                {/* 看板只留時間與月台（上方 bar），不顯示糾錯數、合併、待校對等技術資訊 */}
                 <div className="body">
                   <div className="text" data-testid="board-text">
                     {tr.text}
-                  </div>
-                  <div className="meta">
-                    {platformLabel(p)}・{t.fixed(latest.meta.fixed)}
-                    {latest.meta.combined ? `・${t.combined}` : ''}
-                    {tr.needsReview ? `・${t.needsReview}` : ''}
                   </div>
                 </div>
               </>
@@ -316,36 +371,58 @@ function Rx({ data }: { data: AppData }) {
         )}
       </section>
 
-      {/* 常用顯示設定（語言與字級） */}
-      <div className="card stack" style={{ marginTop: 14 }}>
-        <div role="group" aria-label={t.language} className="row">
-          <strong>{t.language}：</strong>
+      {/* 手機友善 3×2 對齊語言網格 ＋ 字級控制列 */}
+      <div className="card stack" style={{ marginTop: 14, padding: '12px 14px', gap: 10 }}>
+        <div
+          role="group"
+          aria-label={t.language}
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, 1fr)',
+            gap: 6,
+          }}
+        >
           {LANGS.map((l) => (
             <button
               key={l}
               aria-pressed={settings.lang === l}
               onClick={() => update({ lang: l })}
               lang={LANG_TAGS[l]}
+              style={{ width: '100%', textAlign: 'center', padding: '8px 4px' }}
             >
               {LANG_LABELS[l]}
             </button>
           ))}
         </div>
-        <div role="group" aria-label={t.fontSize} className="row">
-          <strong>{t.fontSize}：</strong>
-          {([1, 2, 3] as const).map((s) => (
-            <button key={s} aria-pressed={settings.fontSize === s} onClick={() => update({ fontSize: s })}>
-              {'A'.repeat(s)}
-            </button>
-          ))}
+        <div
+          role="group"
+          aria-label={t.fontSize}
+          className="row"
+          style={{ justifyContent: 'space-between', alignItems: 'center' }}
+        >
+          <span className="small muted">{t.fontSize}</span>
+          <div className="row" style={{ gap: 6 }}>
+            {([1, 2, 3] as const).map((s) => (
+              <button
+                key={s}
+                aria-pressed={settings.fontSize === s}
+                onClick={() => update({ fontSize: s })}
+                style={{ minWidth: 58 }}
+              >
+                {fontLabels[s]}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {/* 折疊式進階設定與工程數據：讓一般乘客的畫面保持簡潔 */}
+      {/* 折疊式進階設定 */}
       <details className="card" style={{ marginTop: 14 }}>
-        <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{t.advanced}</summary>
+        <summary style={{ cursor: 'pointer', fontWeight: 700 }}>
+          {settings.lang === 'en' ? 'Advanced Settings' : '進階設定'}
+        </summary>
         <div className="stack" style={{ marginTop: 12 }}>
-          {running && (
+          {running && !PASSENGER_ONLY && (
             <div className="status">
               <span>
                 {t.sync}：<b>{(level?.score ?? 0).toFixed(2)}</b>
@@ -356,7 +433,7 @@ function Rx({ data }: { data: AppData }) {
             </div>
           )}
 
-          {!running && (
+          {!running && !PASSENGER_ONLY && (
             <label className="field">
               {t.mode}
               <select value={settings.band} onChange={(e) => update({ band: Number(e.target.value) })}>
@@ -391,7 +468,11 @@ function Rx({ data }: { data: AppData }) {
       <section className="card" aria-label={t.history}>
         <h2>{t.history}</h2>
         {view.history.length === 0 ? (
-          <p className="muted">—</p>
+          <p className="small muted" style={{ margin: 0 }}>
+            {settings.lang === 'en'
+              ? 'No broadcasts received yet.'
+              : '尚無廣播紀錄，收到廣播後將自動保留於此'}
+          </p>
         ) : (
           <ol className="log" reversed>
             {view.history.map((a) => {
@@ -400,9 +481,7 @@ function Rx({ data }: { data: AppData }) {
                 <li key={a.id} data-testid="history-item" data-shown={a.shown}>
                   {a.meta.emergency && <span className="badge emg">{t.emergency}</span>} {tr.text}
                   <div className="small muted">
-                    {clock(a.at)}・{platformLabel(a.msg.platform)}・seq {a.msg.seq}
-                    {!a.shown && `・${t.hidden}`}
-                    {tr.needsReview && <span className="badge review">{t.needsReview}</span>}
+                    {clock(a.at)}・{platformLabel(a.msg.platform)}
                   </div>
                 </li>
               );
