@@ -3,7 +3,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WithData, type AppData } from '../../app/data.tsx';
-import { clock } from '../../app/ui.tsx';
+import { PageHead, clock, illust } from '../../app/ui.tsx';
 import { ReceiverPipeline } from '../../audio/receiverPipeline.ts';
 import type { LevelInfo, RxMode, WorkerFailure, WorkerMessage } from '../../audio/protocol.ts';
 import { LANG_LABELS, LANG_TAGS, LANGS, type Lang } from '../../data/schema.ts';
@@ -225,24 +225,19 @@ function Rx({ data }: { data: AppData }) {
     settings.lang === 'en' ? { 1: 'Small', 2: 'Medium', 3: 'Large' } : { 1: '標準', 2: '放大', 3: '特大' };
 
   return (
-    <div lang={LANG_TAGS[settings.lang]}>
-      {/* 一鍵啟動區 */}
+    <div className="rx" lang={LANG_TAGS[settings.lang]}>
+      <PageHead title={settings.lang === 'en' ? 'Passenger' : '乘客端'} />
+
+      {/* 一鍵啟動卡片：乘客無需任何設定即可直接點擊接收 */}
       {!running ? (
         <div className="card stack">
-          <button
-            className="big primary"
-            onClick={start}
-            disabled={starting}
-            data-testid="start"
-            style={{ padding: '16px 20px', fontSize: '1.15rem', letterSpacing: '0.05em' }}
-          >
-            {starting ? t.starting : t.start}
-          </button>
-          <p className="small muted" style={{ margin: 0, textAlign: 'center' }}>
-            {settings.lang === 'en'
-              ? 'Tap once to start receiving station broadcasts automatically.'
-              : '點擊即可自動收聽車站廣播並顯示即時字幕，無需任何設定'}
-          </p>
+          <div className="rx-start">
+            <p>{t.startHint}</p>
+            <img src={illust('mimi_sumasu_man2')} alt="" />
+            <button className="big primary" onClick={start} disabled={starting} data-testid="start">
+              {starting ? t.starting : t.start}
+            </button>
+          </div>
           {error && (
             <div className="error" role="alert">
               {error}
@@ -253,7 +248,7 @@ function Rx({ data }: { data: AppData }) {
         <div className="card stack">
           <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
             <div className="row" style={{ alignItems: 'center', gap: 10 }}>
-              <span className="ok">● {t.listening}</span>
+              <span className="live">{t.listening}</span>
               {/* 5 格環境音浪指示條（一般說話與環境音即可即時跳動） */}
               <div
                 aria-hidden="true"
@@ -325,35 +320,36 @@ function Rx({ data }: { data: AppData }) {
         aria-live="polite"
         aria-atomic="true"
         aria-label="字幕看板"
-        style={{
-          minHeight: 168,
-          display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'center',
-        }}
       >
         {latest ? (
           (() => {
             const tr = render(latest);
+            const p = latest.msg.platform;
             return (
               <>
-                <div className="text" data-testid="board-text">
-                  {tr.text}
+                <div className="bar">
+                  <span className="plat">{p === 0 ? t.allStation : <b>{p}</b>}</span>
+                  <span className="label">{p === 0 ? t.latest : `${t.platform}・${t.latest}`}</span>
+                  <time>{clock(latest.at)}</time>
                 </div>
-                <div className="meta">
-                  {clock(latest.at)}・{platformLabel(latest.msg.platform)}
+                {/* 看板只留時間與月台（上方 bar），不顯示糾錯數、合併、待校對等技術資訊 */}
+                <div className="body">
+                  <div className="text" data-testid="board-text">
+                    {tr.text}
+                  </div>
                 </div>
               </>
             );
           })()
-        ) : running ? (
-          <div className="text">{t.waiting}</div>
         ) : (
-          <div className="text" style={{ color: '#64748b', fontSize: '1.15rem', fontWeight: 500 }}>
-            {settings.lang === 'en'
-              ? 'Tap "Start" above to receive subtitles'
-              : '請點擊上方「開始接收」啟動字幕'}
-          </div>
+          <>
+            <div className="bar">
+              <span className="label">{t.latest}</span>
+            </div>
+            <div className="body">
+              <div className="text idle">{t.waiting.replace(/…$/, '')}</div>
+            </div>
+          </>
         )}
       </section>
 
