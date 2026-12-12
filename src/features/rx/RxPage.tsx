@@ -54,6 +54,12 @@ interface InboxView {
   platform: number | null;
 }
 
+/**
+ * 乘客版（build:passenger）只給一般乘客看：不顯示頻段、同步分數、成功／失敗次數等工程數據。
+ * 開發模式與完整建置照常顯示，方便現場講解與 E2E 測試。
+ */
+const PASSENGER_ONLY = import.meta.env.VITE_APP === 'passenger';
+
 const modeName = (c: ModemConfig, t: (typeof UI)['zh']) => (c.ts === MODES.standard ? t.standard : t.stable);
 
 function Rx({ data }: { data: AppData }) {
@@ -226,7 +232,17 @@ function Rx({ data }: { data: AppData }) {
 
   return (
     <div className="rx" lang={LANG_TAGS[settings.lang]}>
-      <PageHead title={settings.lang === 'en' ? 'Passenger' : '乘客端'} />
+      <PageHead
+        title={
+          PASSENGER_ONLY
+            ? settings.lang === 'en'
+              ? 'Live Captions'
+              : '即時字幕'
+            : settings.lang === 'en'
+              ? 'Passenger'
+              : '乘客端'
+        }
+      />
 
       {/* 一鍵啟動卡片：乘客無需任何設定即可直接點擊接收 */}
       {!running ? (
@@ -292,9 +308,11 @@ function Rx({ data }: { data: AppData }) {
               {t.station}：
               <b>{station ? station.name[settings.lang] : (view.stationId ?? t.unknownStation)}</b>
             </span>
-            <span>
-              {t.band}：<b data-testid="band">{bandText}</b>
-            </span>
+            {!PASSENGER_ONLY && (
+              <span>
+                {t.band}：<b data-testid="band">{bandText}</b>
+              </span>
+            )}
           </div>
           <p className="small muted" style={{ margin: 0 }}>
             {t.keepOpen}
@@ -404,7 +422,7 @@ function Rx({ data }: { data: AppData }) {
           {settings.lang === 'en' ? 'Advanced Settings' : '進階設定'}
         </summary>
         <div className="stack" style={{ marginTop: 12 }}>
-          {running && (
+          {running && !PASSENGER_ONLY && (
             <div className="status">
               <span>
                 {t.sync}：<b>{(level?.score ?? 0).toFixed(2)}</b>
@@ -415,7 +433,7 @@ function Rx({ data }: { data: AppData }) {
             </div>
           )}
 
-          {!running && (
+          {!running && !PASSENGER_ONLY && (
             <label className="field">
               {t.mode}
               <select value={settings.band} onChange={(e) => update({ band: Number(e.target.value) })}>
