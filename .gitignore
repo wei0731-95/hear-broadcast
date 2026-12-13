@@ -4,6 +4,8 @@ dist-*
 dist-ssr
 coverage
 *.local
+.env
+*.htpasswd
 .vite
 test-results
 playwright-report

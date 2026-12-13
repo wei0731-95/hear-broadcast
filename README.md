@@ -277,6 +277,57 @@ docker compose up -d --build
 
 開啟 http://localhost:8080。手機要用麥克風必須是 HTTPS：請在前面加上反向代理（例如 Caddy、Nginx＋Let's Encrypt），或使用 GitHub Pages。
 
+### 分開部署到自己的伺服器（乘客端、站務端各一個網址）
+
+乘客端與站務端各建置成一個 nginx 容器（`docker-compose.split.yml`），只綁在本機：乘客端 `127.0.0.1:18091`、站務端 `127.0.0.1:18092`（可用 `RX_PORT`、`STATION_PORT` 改）。HTTPS 由前面的反向代理或 Cloudflare Tunnel 提供。乘客端網址只有乘客畫面，站務端網址只有發送廣播、模板管理、硬體診斷，而且要帳號密碼（nginx Basic Auth）。GitHub Pages 照常部署，兩邊互不影響。
+
+> ⚠ 站務端網頁裡有簽章私鑰，能下載站務端網頁的人就拿得到私鑰。目前用的是公開的展示金鑰，密碼只能擋住別人亂播，沒有防偽效果；換成正式金鑰前，請先改成伺服器端簽章（見 3.5）。
+
+**第一次部署**
+
+1. 建立站務端密碼。密碼檔（bcrypt 雜湊）放在 Docker volume `hear-broadcast-station-auth`，不放進 repo 與映像檔。先建立 volume：
+
+   ```bash
+   docker volume create hear-broadcast-station-auth
+   ```
+
+   再寫入密碼（帳號是 `station`；指令會提示輸入密碼，輸入時不會顯示）：
+
+   ```bash
+   printf '站務端密碼：' && read -rs PW && echo && printf '%s\n' "$PW" | docker run --rm -i -v hear-broadcast-station-auth:/auth httpd:2.4-alpine htpasswd -icB /auth/htpasswd station; unset PW
+   ```
+
+2. 建置並啟動兩個容器（沒有站務端密碼時會停止，不會啟動沒有密碼的站務端）：
+
+   ```bash
+   sh scripts/deploy-split.sh
+   ```
+
+3. 把兩個網址接到這兩個埠。以 Cloudflare Tunnel 為例，在 `~/.cloudflared/config.yml` 的 `ingress` 最後一條（`http_status:404`）前面加上：
+
+   ```yaml
+   - hostname: rx.example.com
+     service: http://localhost:18091
+   - hostname: station.example.com
+     service: http://localhost:18092
+   ```
+
+   然後建立 DNS 記錄並重新啟動 cloudflared：
+
+   ```bash
+   cloudflared tunnel route dns <tunnel 名稱> rx.example.com
+   ```
+
+   ```bash
+   cloudflared tunnel route dns <tunnel 名稱> station.example.com
+   ```
+
+   用 Caddy、nginx 當反向代理也可以，把兩個網域分別轉到 `http://127.0.0.1:18091`、`http://127.0.0.1:18092`。
+
+**更新**：在伺服器的 repo 執行 `sh scripts/deploy-split.sh`（會 `git pull`、用 `docker build` 重新建置（不需要 buildx）、重啟容器並檢查兩個容器都正常）。
+
+**換站務端密碼**：重新執行第 1 步的第二個指令即可（nginx 每次登入都會讀密碼檔，不用重啟）。
+
 ### 發布新的模板庫
 
 1. 在「模板管理」編輯（草稿自動存在瀏覽器的 IndexedDB）。

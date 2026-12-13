@@ -1,0 +1,31 @@
+# 乘客端與站務端分開部署：各自一個 nginx 容器，只綁在本機，由前面的反向代理或 Cloudflare Tunnel 提供 HTTPS。
+#   sh scripts/deploy-split.sh（建置兩個映像檔、檢查站務端密碼檔，再啟動）
+# 站務端的密碼檔放在 Docker volume「hear-broadcast-station-auth」，不放進 repo 與映像檔；
+# 建立方式見 README「分開部署到自己的伺服器」。
+name: hear-broadcast
+services:
+  rx:
+    build:
+      context: .
+      args:
+        APP: passenger
+    image: hear-broadcast-rx:latest
+    ports:
+      - '127.0.0.1:${RX_PORT:-18091}:80'
+    restart: unless-stopped
+  station:
+    build:
+      context: .
+      args:
+        APP: station
+        NGINX_CONF: nginx-station.conf
+    image: hear-broadcast-station:latest
+    ports:
+      - '127.0.0.1:${STATION_PORT:-18092}:80'
+    volumes:
+      - station-auth:/etc/nginx/auth:ro
+    restart: unless-stopped
+volumes:
+  station-auth:
+    name: hear-broadcast-station-auth
+    external: true
