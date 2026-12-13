@@ -1,6 +1,7 @@
 /**
  * 介面文字（繁體中文為主，乘客端提供英文）。
- * 字幕語言選 English 時，乘客端介面也切成英文；其他語言使用繁體中文介面。
+ * 字幕語言選中文、台語、客語時使用繁體中文介面；選 English、日本語、한국어 時使用英文介面
+ * （外國旅客多半看得懂英文，看不懂中文按鈕）。
  */
 const zh = {
   start: '開始接收',
@@ -32,8 +33,30 @@ const zh = {
   hidden: '其他月台（未顯示）',
   emergency: '緊急廣播',
   acknowledge: '我知道了',
-  otherStation: (id: number) => `收到其他車站（#${id}）的訊號，已忽略。`,
+  otherStation: (name: string) => `收到其他車站（${name}）的廣播，目前只顯示原車站的內容。`,
+  switchTo: (name: string) => `改收「${name}」`,
+  switched: (name: string) => `已改收「${name}」的廣播。`,
+  stalled: '接收已中斷：麥克風可能被其他 App 使用，或頁面曾切到背景。',
+  restart: '重新開始接收',
+  boardLabel: '字幕看板',
+  advancedTitle: '進階設定',
+  noHistory: '尚無廣播紀錄，收到廣播後將自動保留於此',
+  fontSmall: '標準',
+  fontMedium: '放大',
+  fontLarge: '特大',
+  titlePassenger: '乘客端',
+  titleCaptions: '廣播字幕',
   packOutdated: '模板庫需要更新：請連上網路重新整理此頁。',
+  authVerified: '✓ 已驗證：數位簽章正確，確定是車站發出的廣播',
+  authPending: '來源已初步確認，數位簽章驗證中…',
+  authPendingUnverified: '⚠ 尚未驗證來源，數位簽章驗證中…',
+  authTokenOnly: '來源已初步確認（沒有收到數位簽章）',
+  authFailed: '⚠ 驗證失敗：可能是偽造的廣播。請以現場廣播與站務人員指示為準。',
+  authMissing: '⚠ 無法確認來源（沒有收到數位簽章）。請以現場廣播與站務人員指示為準。',
+  authUnavailable: '⚠ 這支手機無法驗證數位簽章。請以現場廣播與站務人員指示為準。',
+  unverifiedBadge: '未驗證',
+  unverifiedHidden: (n: number) => `已隱藏 ${n} 則無法驗證來源的廣播（可能是偽造的，或手機時間不正確）。`,
+  trustUnavailable: '防偽資料讀取失敗，無法驗證廣播來源：請連上網路重新整理此頁。',
   unknownTemplate: (id: number) => `未知的模板 #${id}（模板庫可能需要更新）`,
   mode: '接收頻段',
   auto: '自動偵測',
@@ -81,8 +104,35 @@ const en: Dict = {
   hidden: 'Other platform (hidden)',
   emergency: 'EMERGENCY',
   acknowledge: 'I understand',
-  otherStation: (id) => `Ignored a signal from another station (#${id}).`,
+  otherStation: (name) => `Heard another station (${name}); still showing the current station only.`,
+  switchTo: (name) => `Switch to ${name}`,
+  switched: (name) => `Now showing announcements from ${name}.`,
+  stalled:
+    'Listening stopped: the microphone may be in use by another app, or the page went to the background.',
+  restart: 'Restart listening',
+  boardLabel: 'Caption board',
+  advancedTitle: 'Advanced settings',
+  noHistory: 'No broadcasts received yet.',
+  fontSmall: 'Small',
+  fontMedium: 'Medium',
+  fontLarge: 'Large',
+  titlePassenger: 'Passenger',
+  titleCaptions: 'Announcement Captions',
   packOutdated: 'Template pack outdated: reconnect and reload this page.',
+  authVerified: '✓ Verified: digital signature is valid; this came from the station',
+  authPending: 'Source checked; verifying digital signature…',
+  authPendingUnverified: '⚠ Source not verified yet; verifying digital signature…',
+  authTokenOnly: 'Source checked (no digital signature received)',
+  authFailed:
+    '⚠ Verification failed: this may be a fake announcement. Follow station announcements and staff.',
+  authMissing:
+    '⚠ Source unconfirmed (no digital signature received). Follow station announcements and staff.',
+  authUnavailable: '⚠ This phone cannot check digital signatures. Follow station announcements and staff.',
+  unverifiedBadge: 'Unverified',
+  unverifiedHidden: (n) =>
+    `Hid ${n} announcement(s) that could not be verified (possibly fake, or the phone clock is wrong).`,
+  trustUnavailable:
+    'Could not load verification data; announcements cannot be verified. Reconnect and reload.',
   unknownTemplate: (id) => `Unknown template #${id} (update needed)`,
   mode: 'Band',
   auto: 'Auto detect',
@@ -99,3 +149,7 @@ const en: Dict = {
 
 export type UiDict = Dict;
 export const UI: { zh: Dict; en: Dict } = { zh: zh as unknown as Dict, en };
+
+/** 字幕語言對應的介面語言：中文、台語、客語 → 繁體中文；其他（English、日本語、한국어）→ 英文 */
+export const uiLangFor = (lang: string): keyof typeof UI =>
+  lang === 'zh' || lang === 'nan' || lang === 'hak' ? 'zh' : 'en';

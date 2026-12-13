@@ -15,6 +15,7 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "e2e:wav": "tsx scripts/make-e2e-wav.ts",
+    "trust": "tsx scripts/make-trust.ts",
     "bench": "tsx bench/run.ts",
     "lint": "eslint .",
     "format": "prettier --write ."

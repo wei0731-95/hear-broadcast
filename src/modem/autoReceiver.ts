@@ -28,7 +28,7 @@ export interface AutoReceiverInit {
   /** 鎖定設定改變時（null = 掃描中） */
   onLock?: (cfg: ModemConfig | null) => void;
   /**
-   * 內容驗證：RS 解出的 payload 必須通過才算成功、才會鎖定頻段（例如協定 v2 格式檢查）。
+   * 內容驗證：RS 解出的 payload 必須通過才算成功、才會鎖定頻段（例如協定 v3 格式檢查）。
    * 避免別的聲波裝置或干擾剛好通過 RS 時，讓手機鎖錯頻段 60 秒。
    */
   accept?: (payload: Uint8Array) => boolean;
@@ -141,7 +141,8 @@ export class AutoReceiver {
     if (this.pending >= 0) {
       const i = this.pending;
       this.pending = -1;
-      const r = this.receivers.find((x) => x.cfg === this.cands[i]) ?? this.receivers[i];
+      // 掃描中 receivers 與 cands 一一對應（scanAll 依序建立）；Receiver 會複製 cfg，不能用 === 比對
+      const r = this.receivers[i];
       r.setFullMode();
       this.receivers = [r];
       this.locked = this.cands[i];

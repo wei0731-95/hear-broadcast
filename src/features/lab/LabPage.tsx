@@ -3,8 +3,8 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { WithData, type AppData } from '../../app/data.tsx';
-import { PageHead } from '../../app/ui.tsx';
-import { ReceiverPipeline } from '../../audio/receiverPipeline.ts';
+import { PageHead, useHoldReload } from '../../app/ui.tsx';
+import { PipelineStoppedError, ReceiverPipeline } from '../../audio/receiverPipeline.ts';
 import type { LevelInfo } from '../../audio/protocol.ts';
 import { mixInto, sweep, tone, type Route } from '../../audio/signals.ts';
 import { CANDIDATES, DEFAULTS, NT, SYNTH, makeConfig, type ModeName } from '../../modem/config.ts';
@@ -134,13 +134,15 @@ function Lab({ data }: { data: AppData }) {
   const startRx = async () => {
     setError(null);
     const p = new ReceiverPipeline({ onEvent: () => {}, onLevel: setLevel, onError: setError });
+    // 先記下來：開麥克風的過程中離開頁面，卸載時才停得掉
+    pipe.current = p;
     try {
       await p.start({ kind: 'manual', cfg });
-      pipe.current = p;
       analyser.current = p.createAnalyser();
       setRunning(true);
     } catch (e) {
-      await p.stop();
+      if (pipe.current === p) pipe.current = null;
+      if (e instanceof PipelineStoppedError) return;
       setError(e instanceof Error ? e.message : String(e));
     }
   };
@@ -152,6 +154,7 @@ function Lab({ data }: { data: AppData }) {
     setRecording(false);
   };
   useEffect(() => () => void pipe.current?.stop(), []);
+  useHoldReload(running);
 
   const measure = async () => {
     noiseAcc.current = [];

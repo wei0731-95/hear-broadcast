@@ -2,6 +2,12 @@
  * 共用元件：確認視窗、Hash 路由。
  */
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { reloadGuard } from './reloadGuard.ts';
+
+/** active 為 true 的期間（接收中、播放中）延後「有新版本時的自動重新整理」 */
+export function useHoldReload(active: boolean): void {
+  useEffect(() => (active ? reloadGuard.hold() : undefined), [active]);
+}
 
 /** 目前的 hash 路由（例如 '/rx'） */
 export function useRoute(): string {

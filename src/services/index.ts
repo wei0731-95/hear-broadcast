@@ -16,7 +16,7 @@ import type { Message, MessageHeader } from '../modem/protocol.ts';
 
 // ---------------- AnnouncementSource ----------------
 
-/** 廣播內容來源：把站務人員的輸入變成協定 v2 訊息 */
+/** 廣播內容來源：把站務人員的輸入變成協定 v3 訊息 */
 export interface AnnouncementSource<Input> {
   readonly kind: string;
   build(input: Input, header: MessageHeader): Message;

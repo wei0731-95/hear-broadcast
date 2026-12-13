@@ -90,6 +90,29 @@ export function mixInto(dst: Stereo | null, x: Float32Array, route: Route, offse
   return out;
 }
 
+/** 混音後允許的最大峰值（留一點餘量給輸出端的重新取樣與音量處理） */
+export const PEAK_CEILING = 0.98;
+
+/**
+ * 防止削波：峰值超過 ceiling 時把兩個聲道一起等比例縮小（就地修改）。
+ * 叮咚聲和高頻訊號同時播放、音量又調到上限時，相加會超過 1.0；輸出端削波產生的失真
+ * 大多落在人耳聽得到的頻段，而且播放前的洩漏檢查只檢查純高頻訊號，抓不到這種情況。
+ * 等比例縮放不改變頻譜形狀，所以洩漏檢查的結果仍然成立。
+ * @returns 套用的增益（1 = 沒有縮放）
+ */
+export function limitPeak(st: Stereo, ceiling: number = PEAK_CEILING): number {
+  let peak = 0;
+  for (const ch of [st.left, st.right])
+    for (let i = 0; i < ch.length; i++) {
+      const v = Math.abs(ch[i]);
+      if (v > peak) peak = v;
+    }
+  if (peak <= ceiling) return 1;
+  const g = ceiling / peak;
+  for (const ch of [st.left, st.right]) for (let i = 0; i < ch.length; i++) ch[i] *= g;
+  return g;
+}
+
 /**
  * 編碼為 16-bit PCM WAV。
  * @param channels 各聲道樣本（長度相同）
