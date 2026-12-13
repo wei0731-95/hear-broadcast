@@ -1,6 +1,7 @@
 /**
  * 介面文字（繁體中文為主，乘客端提供英文）。
- * 字幕語言選 English 時，乘客端介面也切成英文；其他語言使用繁體中文介面。
+ * 字幕語言選中文、台語、客語時使用繁體中文介面；選 English、日本語、한국어 時使用英文介面
+ * （外國旅客多半看得懂英文，看不懂中文按鈕）。
  */
 const zh = {
   start: '開始接收',
@@ -32,7 +33,19 @@ const zh = {
   hidden: '其他月台（未顯示）',
   emergency: '緊急廣播',
   acknowledge: '我知道了',
-  otherStation: (id: number) => `收到其他車站（#${id}）的訊號，已忽略。`,
+  otherStation: (name: string) => `收到其他車站（${name}）的廣播，目前只顯示原車站的內容。`,
+  switchTo: (name: string) => `改收「${name}」`,
+  switched: (name: string) => `已改收「${name}」的廣播。`,
+  stalled: '接收已中斷：麥克風可能被其他 App 使用，或頁面曾切到背景。',
+  restart: '重新開始接收',
+  boardLabel: '字幕看板',
+  advancedTitle: '進階設定',
+  noHistory: '尚無廣播紀錄，收到廣播後將自動保留於此',
+  fontSmall: '標準',
+  fontMedium: '放大',
+  fontLarge: '特大',
+  titlePassenger: '乘客端',
+  titleCaptions: '廣播字幕',
   packOutdated: '模板庫需要更新：請連上網路重新整理此頁。',
   unknownTemplate: (id: number) => `未知的模板 #${id}（模板庫可能需要更新）`,
   mode: '接收頻段',
@@ -81,7 +94,20 @@ const en: Dict = {
   hidden: 'Other platform (hidden)',
   emergency: 'EMERGENCY',
   acknowledge: 'I understand',
-  otherStation: (id) => `Ignored a signal from another station (#${id}).`,
+  otherStation: (name) => `Heard another station (${name}); still showing the current station only.`,
+  switchTo: (name) => `Switch to ${name}`,
+  switched: (name) => `Now showing announcements from ${name}.`,
+  stalled:
+    'Listening stopped: the microphone may be in use by another app, or the page went to the background.',
+  restart: 'Restart listening',
+  boardLabel: 'Caption board',
+  advancedTitle: 'Advanced settings',
+  noHistory: 'No broadcasts received yet.',
+  fontSmall: 'Small',
+  fontMedium: 'Medium',
+  fontLarge: 'Large',
+  titlePassenger: 'Passenger',
+  titleCaptions: 'Announcement Captions',
   packOutdated: 'Template pack outdated: reconnect and reload this page.',
   unknownTemplate: (id) => `Unknown template #${id} (update needed)`,
   mode: 'Band',
@@ -99,3 +125,7 @@ const en: Dict = {
 
 export type UiDict = Dict;
 export const UI: { zh: Dict; en: Dict } = { zh: zh as unknown as Dict, en };
+
+/** 字幕語言對應的介面語言：中文、台語、客語 → 繁體中文；其他（English、日本語、한국어）→ 英文 */
+export const uiLangFor = (lang: string): keyof typeof UI =>
+  lang === 'zh' || lang === 'nan' || lang === 'hak' ? 'zh' : 'en';

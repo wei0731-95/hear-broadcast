@@ -1,6 +1,6 @@
 // 測試 6：月台篩選與去重
 import { describe, expect, it } from 'vitest';
-import { HISTORY_LIMIT, Inbox, type ReceiveMeta } from '../src/features/rx/inbox.ts';
+import { HISTORY_LIMIT, Inbox, STATION_SWITCH_MS, type ReceiveMeta } from '../src/features/rx/inbox.ts';
 import type { Message } from '../src/modem/protocol.ts';
 
 const tpl = (platform: number, seq: number, templateId = 3, stationId = 1): Message => ({
@@ -102,5 +102,57 @@ describe('月台篩選與去重', () => {
     expect(r.status).toBe('other-station');
     expect(inbox.otherStation).toBe(9);
     expect(inbox.stationId).toBe(1);
+  });
+});
+
+describe('換車站', () => {
+  it('原車站安靜超過 60 秒後收到別的車站：自動改收新車站並顯示', () => {
+    const inbox = new Inbox();
+    inbox.receive(tpl(1, 1), meta(0.8), 0);
+    const r = inbox.receive(tpl(2, 1, 3, 9), meta(0.8), STATION_SWITCH_MS + 1);
+    expect(r.status).toBe('new');
+    expect(r.switchedFrom).toBe(1);
+    expect(r.announcement!.shown).toBe(true);
+    expect(inbox.stationId).toBe(9);
+    expect(inbox.otherStation).toBeNull();
+  });
+
+  it('原車站 60 秒內還有廣播：不切換（以最後一次收到的時間計算）', () => {
+    const inbox = new Inbox();
+    inbox.receive(tpl(1, 1), meta(0.8), 0);
+    inbox.receive(tpl(1, 2), meta(0.8), 50_000);
+    expect(inbox.receive(tpl(1, 1, 3, 9), meta(0.8), 100_000).status).toBe('other-station');
+    expect(inbox.stationId).toBe(1);
+  });
+
+  it('聽到別的車站的緊急廣播：立刻改收並顯示', () => {
+    const inbox = new Inbox();
+    inbox.receive(tpl(1, 1), meta(0.8), 0);
+    const r = inbox.receive(tpl(0, 5, 10, 9), meta(0.6, true), 1_000);
+    expect(r.status).toBe('new');
+    expect(r.switchedFrom).toBe(1);
+    expect(r.announcement!.shown).toBe(true);
+    expect(inbox.stationId).toBe(9);
+  });
+
+  it('切換後月台判斷只用新車站的資料；原車站的零星訊號不會馬上切回去', () => {
+    const inbox = new Inbox();
+    inbox.receive(tpl(1, 1), meta(0.95), 0);
+    inbox.receive(tpl(2, 1, 3, 9), meta(0.5), STATION_SWITCH_MS + 1);
+    // 原車站第 1 月台的高品質觀測已清除，新車站只有第 2 月台的資料
+    expect(inbox.currentPlatform(STATION_SWITCH_MS + 1)).toBe(2);
+    expect(inbox.receive(tpl(1, 7), meta(0.9), STATION_SWITCH_MS + 2_000).status).toBe('other-station');
+    expect(inbox.stationId).toBe(9);
+  });
+
+  it('乘客手動改收', () => {
+    const inbox = new Inbox();
+    inbox.receive(tpl(1, 1), meta(0.8), 0);
+    expect(inbox.receive(tpl(1, 1, 3, 9), meta(0.8), 1_000).status).toBe('other-station');
+    inbox.switchStation(9, 2_000);
+    expect(inbox.stationId).toBe(9);
+    expect(inbox.otherStation).toBeNull();
+    expect(inbox.receive(tpl(1, 2, 3, 9), meta(0.8), 3_000).status).toBe('new');
+    expect(inbox.receive(tpl(1, 3), meta(0.8), 4_000).status).toBe('other-station');
   });
 });

@@ -1,13 +1,13 @@
 /**
  * 乘客端（#/ 或 #/rx）：一鍵開始接收 → 字幕看板（依手機語言自動選字幕語言）、月台判斷、緊急畫面、歷史紀錄。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { WithData, type AppData } from '../../app/data.tsx';
-import { PageHead, clock, illust } from '../../app/ui.tsx';
-import { ReceiverPipeline } from '../../audio/receiverPipeline.ts';
+import { PageHead, clock, illust, useHoldReload } from '../../app/ui.tsx';
+import { PipelineStoppedError, ReceiverPipeline } from '../../audio/receiverPipeline.ts';
 import type { LevelInfo, RxMode, WorkerFailure, WorkerMessage } from '../../audio/protocol.ts';
 import { LANG_LABELS, LANG_TAGS, LANGS, type Lang } from '../../data/schema.ts';
-import { UI } from '../../i18n/index.ts';
+import { UI, uiLangFor, type UiDict } from '../../i18n/index.ts';
 import { CANDIDATES, LOW_BAND_F0, MODES, type ModemConfig } from '../../modem/config.ts';
 import { ProtocolError, decodeMessage, isNewerPack } from '../../modem/protocol.ts';
 import {
@@ -18,7 +18,7 @@ import {
   VIBRATE_EMERGENCY,
   VIBRATE_NORMAL,
 } from '../../platform/index.ts';
-import { PackTranslator } from '../../services/index.ts';
+import { PackTranslator, type Translation } from '../../services/index.ts';
 import { Inbox, type Announcement } from './inbox.ts';
 
 interface RxSettings {
@@ -30,10 +30,18 @@ interface RxSettings {
   manualPlatform: number;
 }
 
+/**
+ * 依手機的偏好語言清單選第一個支援的字幕語言；都不支援時用英文
+ * （看不懂中文的旅客，看得懂英文的機會比較大）。
+ */
 function detectInitialLang(): Lang {
   if (typeof navigator === 'undefined') return 'zh';
-  const code = navigator.language.toLowerCase().split('-')[0] as Lang;
-  return (LANGS as readonly string[]).includes(code) ? code : 'zh';
+  const prefs = navigator.languages?.length ? navigator.languages : [navigator.language];
+  for (const tag of prefs) {
+    const code = tag.toLowerCase().split('-')[0];
+    if ((LANGS as readonly string[]).includes(code)) return code as Lang;
+  }
+  return 'en';
 }
 
 const DEFAULT_SETTINGS: RxSettings = {
@@ -43,6 +51,9 @@ const DEFAULT_SETTINGS: RxSettings = {
   platformMode: 'auto',
   manualPlatform: 1,
 };
+
+/** 超過這段時間沒有收到任何音訊（頁面在前景時），視為接收已中斷 */
+const STALL_MS = 3000;
 
 export default function RxPage() {
   return <WithData>{(d) => <Rx data={d} />}</WithData>;
@@ -54,13 +65,82 @@ interface InboxView {
   platform: number | null;
 }
 
+/** 車站相關提示：收到其他車站的廣播（可手動改收），或已改收新車站 */
+interface StationNotice {
+  kind: 'other-station' | 'switched';
+  stationId: number;
+}
+
+/** 字幕：譯文＋這段文字實際的語言標記（BCP 47） */
+type Caption = Translation & { lang: string };
+
+/** 接收中斷的原因：no-audio = 音訊停止（系統暫停、DSP 停擺），恢復後自動消失；ended = 麥克風被收回，需重新開始 */
+type Stall = 'no-audio' | 'ended' | null;
+
 /**
  * 乘客版（build:passenger）只給一般乘客看：不顯示頻段、同步分數、成功／失敗次數等工程數據。
  * 開發模式與完整建置照常顯示，方便現場講解與 E2E 測試。
  */
 const PASSENGER_ONLY = import.meta.env.VITE_APP === 'passenger';
 
-const modeName = (c: ModemConfig, t: (typeof UI)['zh']) => (c.ts === MODES.standard ? t.standard : t.stable);
+const modeName = (c: ModemConfig, t: UiDict) => (c.ts === MODES.standard ? t.standard : t.stable);
+
+/** 簡單的訂閱器：麥克風音量每 70 ms 更新一次，只讓音量條重繪，不必重繪整頁（含整份歷史紀錄） */
+interface Emitter<T> {
+  emit(v: T): void;
+  subscribe(fn: (v: T) => void): () => void;
+}
+function createEmitter<T>(): Emitter<T> {
+  const subs = new Set<(v: T) => void>();
+  return {
+    emit: (v) => subs.forEach((fn) => fn(v)),
+    subscribe: (fn) => {
+      subs.add(fn);
+      return () => {
+        subs.delete(fn);
+      };
+    },
+  };
+}
+
+const BAR_MULTIPLIERS = [0.55, 0.85, 1.0, 0.78, 0.5];
+
+/** 5 格環境音浪指示條（一般說話與環境音即可即時跳動） */
+function MicMeter({ source }: { source: Emitter<number> }) {
+  const [volume, setVolume] = useState(0);
+  useEffect(() => source.subscribe(setVolume), [source]);
+  // 將麥克風 RMS 轉換為 dBFS（-58 dB 安靜室內 → -18 dB 正常說話）
+  const db = 20 * Math.log10(Math.max(volume, 1e-5));
+  const micNorm = Math.min(1, Math.max(0, (db + 58) / 40));
+  return (
+    <div
+      aria-hidden="true"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 3,
+        height: 18,
+        padding: '0 4px',
+      }}
+    >
+      {BAR_MULTIPLIERS.map((mult, idx) => {
+        const h = Math.round(4 + micNorm * mult * 14);
+        return (
+          <span
+            key={idx}
+            style={{
+              width: 3,
+              height: `${h}px`,
+              borderRadius: 999,
+              background: micNorm > 0.08 ? '#34d399' : '#475569',
+              transition: 'height 0.08s ease-out, background-color 0.15s ease',
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+}
 
 function Rx({ data }: { data: AppData }) {
   const [settings, setSettings] = useState<RxSettings>(() => loadSetting('rx', DEFAULT_SETTINGS));
@@ -70,20 +150,24 @@ function Rx({ data }: { data: AppData }) {
       saveSetting('rx', n);
       return n;
     });
-  const t = settings.lang === 'en' ? UI.en : UI.zh;
+  // 介面語言：中文、台語、客語 → 繁體中文；English、日本語、한국어 → 英文
+  const uiLang = uiLangFor(settings.lang);
+  const t = UI[uiLang];
 
   const [running, setRunning] = useState(false);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [level, setLevel] = useState<LevelInfo | null>(null);
-  const [volume, setVolume] = useState(0);
   const [locked, setLocked] = useState<ModemConfig | null>(null);
   const [latest, setLatest] = useState<Announcement | null>(null);
   const [flash, setFlash] = useState(0);
   const [emergency, setEmergency] = useState<Announcement | null>(null);
   const [packOutdated, setPackOutdated] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<StationNotice | null>(null);
   const [counts, setCounts] = useState({ ok: 0, fail: 0 });
+  const [stall, setStall] = useState<Stall>(null);
+  const [volume] = useState(() => createEmitter<number>());
+  const emgId = useId();
 
   const [inbox] = useState(() => {
     const ib = new Inbox();
@@ -102,6 +186,16 @@ function Rx({ data }: { data: AppData }) {
   );
   const pipeline = useRef<ReceiverPipeline | null>(null);
   const releaseWake = useRef<(() => void) | null>(null);
+  /** 最近一次收到 DSP 狀態回報的時間（有音訊在跑、DSP 也正常時，約每 100 ms 一次） */
+  const lastBeat = useRef(0);
+  const stallRef = useRef<Stall>(null);
+  const updateStall = useCallback((s: Stall) => {
+    stallRef.current = s;
+    setStall(s);
+  }, []);
+
+  // 接收中延後「有新版本時的自動重新整理」，避免字幕看到一半被打回初始畫面
+  useHoldReload(running || starting);
 
   const setPlatformMode = (platformMode: 'auto' | 'manual', manualPlatform = settings.manualPlatform) => {
     inbox.setPlatformMode(platformMode, manualPlatform);
@@ -116,6 +210,10 @@ function Rx({ data }: { data: AppData }) {
 
   const station = data.stations.stations.find((s) => s.stationId === view.stationId);
   const translator = useMemo(() => new PackTranslator(data.pack, station), [data.pack, station]);
+  const stationName = (id: number) => {
+    const st = data.stations.stations.find((s) => s.stationId === id);
+    return st ? st.name[settings.lang] || st.name.zh : `#${id}`;
+  };
 
   const onEvent = useCallback(
     (e: WorkerMessage | WorkerFailure) => {
@@ -142,7 +240,8 @@ function Rx({ data }: { data: AppData }) {
         { quality: e.quality, fixed: e.fixed, combined: e.combined, emergency: emergencyMsg },
         Date.now(),
       );
-      if (r.status === 'other-station') setNotice(t.otherStation(inbox.otherStation ?? 0));
+      if (r.status === 'other-station') setNotice({ kind: 'other-station', stationId: msg.stationId });
+      if (r.switchedFrom !== undefined) setNotice({ kind: 'switched', stationId: msg.stationId });
       if (r.status === 'new' && r.announcement?.shown) {
         setLatest(r.announcement);
         setFlash((f) => f + 1);
@@ -155,52 +254,99 @@ function Rx({ data }: { data: AppData }) {
       }
       refresh();
     },
-    [data.pack, t, inbox, refresh],
+    [data.pack, inbox, refresh],
   );
 
+  /** 乘客手動改收另一個車站 */
+  const switchStation = (stationId: number) => {
+    inbox.switchStation(stationId, Date.now());
+    setNotice({ kind: 'switched', stationId });
+    refresh();
+  };
+
   const start = async () => {
+    if (pipeline.current) return; // 已在接收或正在啟動
     setError(null);
+    updateStall(null);
     setStarting(true);
     const mode: RxMode =
       settings.band < 0 ? { kind: 'auto' } : { kind: 'manual', cfg: CANDIDATES[settings.band] };
     const p = new ReceiverPipeline({
       onEvent: (ev) => onEventRef.current(ev),
-      onLevel: setLevel,
-      onVolume: setVolume,
+      onLevel: (l) => {
+        lastBeat.current = Date.now();
+        if (stallRef.current === 'no-audio') updateStall(null);
+        // 乘客版不顯示同步分數：不必每 100 ms 重繪一次
+        if (!PASSENGER_ONLY) setLevel(l);
+      },
+      onVolume: volume.emit,
       onLock: setLocked,
       onError: (m) => setError(m),
+      onInterrupted: () => updateStall('ended'),
     });
+    // 先記下來：等待麥克風權限的過程中離開頁面，卸載時才停得掉
+    pipeline.current = p;
     try {
       await p.start(mode);
-      pipeline.current = p;
       setLocked(mode.kind === 'manual' ? mode.cfg : null);
       setRunning(true);
-      releaseWake.current = await keepScreenOn();
+      const release = await keepScreenOn();
+      // 取得螢幕常亮的過程中已經停止或離開頁面：立刻釋放
+      if (pipeline.current === p) releaseWake.current = release;
+      else release?.();
     } catch (e) {
-      await p.stop();
-      setError(e instanceof Error ? e.message : String(e));
+      if (pipeline.current === p) pipeline.current = null;
+      // 被停止（例如離開頁面）不是錯誤
+      if (!(e instanceof PipelineStoppedError)) setError(e instanceof Error ? e.message : String(e));
     } finally {
       setStarting(false);
     }
   };
 
   const stop = async () => {
-    await pipeline.current?.stop();
+    const p = pipeline.current;
     pipeline.current = null;
     releaseWake.current?.();
     releaseWake.current = null;
     setRunning(false);
     setLevel(null);
-    setVolume(0);
+    updateStall(null);
+    await p?.stop();
+  };
+
+  const restart = async () => {
+    await stop();
+    await start();
   };
 
   useEffect(
     () => () => {
       void pipeline.current?.stop();
+      pipeline.current = null;
       releaseWake.current?.();
+      releaseWake.current = null;
     },
     [],
   );
+
+  // 看門狗：頁面在前景、卻超過 STALL_MS 沒有任何音訊時，提示接收已中斷（音訊恢復後自動消失）
+  useEffect(() => {
+    if (!running) return;
+    lastBeat.current = Date.now();
+    // 背景時瀏覽器本來就可能暫停音訊；回到前景後重新計時，給管線一點時間恢復
+    const onVis = () => {
+      if (document.visibilityState === 'visible') lastBeat.current = Date.now();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    const id = setInterval(() => {
+      if (document.visibilityState !== 'visible' || stallRef.current) return;
+      if (Date.now() - lastBeat.current > STALL_MS) updateStall('no-audio');
+    }, 1000);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [running, updateStall]);
 
   const onEventRef = useRef(onEvent);
   useEffect(() => {
@@ -208,41 +354,47 @@ function Rx({ data }: { data: AppData }) {
   }, [onEvent]);
 
   const curPlatform = view.platform;
-  const render = (a: Announcement) => {
-    const tr = translator.translate(a.msg, settings.lang);
-    if (tr) return tr;
-    return {
-      text: a.msg.type === 'template' ? t.unknownTemplate(a.msg.templateId) : '',
-      needsReview: false,
-      original: true,
-    };
-  };
-  const platformLabel = (p: number) => (p === 0 ? t.allStation : t.platformN(p));
+  /** 翻譯成字幕；lang 是這段文字實際的語言（原文是中文；找不到模板時的提示用介面語言） */
+  const render = useCallback(
+    (a: Announcement): Caption => {
+      const tr = translator.translate(a.msg, settings.lang);
+      if (tr) return { ...tr, lang: LANG_TAGS[tr.original ? 'zh' : settings.lang] };
+      return {
+        text: a.msg.type === 'template' ? t.unknownTemplate(a.msg.templateId) : '',
+        needsReview: false,
+        original: false,
+        lang: LANG_TAGS[uiLang],
+      };
+    },
+    [translator, settings.lang, t, uiLang],
+  );
   const bandText = locked
     ? `${t.locked} ${locked.f0 / 1000} kHz・${modeName(locked, t)}${locked.f0 === LOW_BAND_F0 ? `（${t.lowBand}）` : ''}`
     : t.scanning;
 
-  // 將麥克風 RMS 轉換為 dBFS（-58 dB 安靜室內 → -18 dB 正常說話）
-  const db = 20 * Math.log10(Math.max(volume, 1e-5));
-  const micNorm = Math.min(1, Math.max(0, (db + 58) / 40));
-  const barMultipliers = [0.55, 0.85, 1.0, 0.78, 0.5];
+  const fontLabels: Record<1 | 2 | 3, string> = { 1: t.fontSmall, 2: t.fontMedium, 3: t.fontLarge };
 
-  const fontLabels: Record<1 | 2 | 3, string> =
-    settings.lang === 'en' ? { 1: 'Small', 2: 'Medium', 3: 'Large' } : { 1: '標準', 2: '放大', 3: '特大' };
+  // 歷史紀錄最多 200 則：只在內容或語言改變時重新翻譯，不隨同步分數等狀態每 100 ms 重算
+  const historyItems = useMemo(
+    () =>
+      view.history.map((a) => {
+        const tr = render(a);
+        return (
+          <li key={a.id} data-testid="history-item" data-shown={a.shown}>
+            {a.meta.emergency && <span className="badge emg">{t.emergency}</span>}{' '}
+            <span lang={tr.lang}>{tr.text}</span>
+            <div className="small muted">
+              {clock(a.at)}・{a.msg.platform === 0 ? t.allStation : t.platformN(a.msg.platform)}
+            </div>
+          </li>
+        );
+      }),
+    [view.history, render, t],
+  );
 
   return (
-    <div className="rx" lang={LANG_TAGS[settings.lang]}>
-      <PageHead
-        title={
-          PASSENGER_ONLY
-            ? settings.lang === 'en'
-              ? 'Announcement Captions'
-              : '廣播字幕'
-            : settings.lang === 'en'
-              ? 'Passenger'
-              : '乘客端'
-        }
-      />
+    <div className="rx" lang={LANG_TAGS[uiLang]}>
+      <PageHead title={PASSENGER_ONLY ? t.titleCaptions : t.titlePassenger} />
 
       {/* 一鍵啟動卡片：乘客無需任何設定即可直接點擊接收 */}
       {!running ? (
@@ -265,36 +417,28 @@ function Rx({ data }: { data: AppData }) {
           <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
             <div className="row" style={{ alignItems: 'center', gap: 10 }}>
               <span className="live">{t.listening}</span>
-              {/* 5 格環境音浪指示條（一般說話與環境音即可即時跳動） */}
-              <div
-                aria-hidden="true"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 3,
-                  height: 18,
-                  padding: '0 4px',
-                }}
-              >
-                {barMultipliers.map((mult, idx) => {
-                  const h = Math.round(4 + micNorm * mult * 14);
-                  return (
-                    <span
-                      key={idx}
-                      style={{
-                        width: 3,
-                        height: `${h}px`,
-                        borderRadius: 999,
-                        background: micNorm > 0.08 ? '#34d399' : '#475569',
-                        transition: 'height 0.08s ease-out, background-color 0.15s ease',
-                      }}
-                    />
-                  );
-                })}
-              </div>
+              <MicMeter source={volume} />
             </div>
             <button onClick={stop}>{t.stop}</button>
           </div>
+
+          {/* 接收中的錯誤與中斷也要讓乘客看到，否則畫面看起來正常、其實什麼都收不到 */}
+          {stall && (
+            <div
+              className="error row"
+              role="alert"
+              data-testid="stalled"
+              style={{ justifyContent: 'space-between', alignItems: 'center' }}
+            >
+              <span>{t.stalled}</span>
+              <button onClick={restart}>{t.restart}</button>
+            </div>
+          )}
+          {error && (
+            <div className="error" role="alert">
+              {error}
+            </div>
+          )}
 
           <div className="status" aria-label={t.statusLabel} data-testid="status">
             <span data-testid="platform-status">
@@ -305,8 +449,7 @@ function Rx({ data }: { data: AppData }) {
               </b>
             </span>
             <span>
-              {t.station}：
-              <b>{station ? station.name[settings.lang] : (view.stationId ?? t.unknownStation)}</b>
+              {t.station}：<b>{view.stationId !== null ? stationName(view.stationId) : t.unknownStation}</b>
             </span>
             {!PASSENGER_ONLY && (
               <span>
@@ -320,55 +463,60 @@ function Rx({ data }: { data: AppData }) {
         </div>
       )}
 
-      {packOutdated && (
-        <p className="warn" role="status">
-          {t.packOutdated}
-        </p>
-      )}
-      {notice && (
-        <p className="warn" role="status">
-          {notice}
-        </p>
-      )}
-
-      {/* 核心字幕看板 */}
-      <section
-        key={flash}
-        className={`board fs-${settings.fontSize} ${flash ? 'flash' : ''}`}
-        aria-live="polite"
-        aria-atomic="true"
-        aria-label="字幕看板"
-      >
-        {latest ? (
-          (() => {
-            const tr = render(latest);
-            const p = latest.msg.platform;
-            return (
-              <>
-                <div className="bar">
-                  <span className="plat">{p === 0 ? t.allStation : <b>{p}</b>}</span>
-                  <span className="label">{p === 0 ? t.latest : `${t.platform}・${t.latest}`}</span>
-                  <time>{clock(latest.at)}</time>
-                </div>
-                {/* 看板只留時間與月台（上方 bar），不顯示糾錯數、合併、待校對等技術資訊 */}
-                <div className="body">
-                  <div className="text" data-testid="board-text">
-                    {tr.text}
-                  </div>
-                </div>
-              </>
-            );
-          })()
-        ) : (
-          <>
-            <div className="bar">
-              <span className="label">{t.latest}</span>
-            </div>
-            <div className="body">
-              <div className="text idle">{t.waiting.replace(/…$/, '')}</div>
-            </div>
-          </>
+      {/* 提示區保持在畫面上（內容改變時螢幕閱讀器才會朗讀） */}
+      <div role="status" className="stack notices">
+        {packOutdated && <div className="warn">{t.packOutdated}</div>}
+        {notice && (
+          <div className="warn row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>
+              {notice.kind === 'switched'
+                ? t.switched(stationName(notice.stationId))
+                : t.otherStation(stationName(notice.stationId))}
+            </span>
+            {notice.kind === 'other-station' && notice.stationId !== view.stationId && (
+              <button onClick={() => switchStation(notice.stationId)}>
+                {t.switchTo(stationName(notice.stationId))}
+              </button>
+            )}
+          </div>
         )}
+      </div>
+
+      {/* 核心字幕看板：外層的 live region 固定不換（整個節點被換掉時，螢幕閱讀器可能不會朗讀），
+          內層每則新廣播換一個 key，重新播放到站動畫 */}
+      <section aria-live="polite" aria-atomic="true" aria-label={t.boardLabel}>
+        <div key={flash} className={`board fs-${settings.fontSize} ${flash ? 'flash' : ''}`}>
+          {latest ? (
+            (() => {
+              const tr = render(latest);
+              const p = latest.msg.platform;
+              return (
+                <>
+                  <div className="bar">
+                    <span className="plat">{p === 0 ? t.allStation : <b>{p}</b>}</span>
+                    <span className="label">{p === 0 ? t.latest : `${t.platform}・${t.latest}`}</span>
+                    <time>{clock(latest.at)}</time>
+                  </div>
+                  {/* 看板只留時間與月台（上方 bar），不顯示糾錯數、合併、待校對等技術資訊 */}
+                  <div className="body">
+                    <div className="text" data-testid="board-text" lang={tr.lang}>
+                      {tr.text}
+                    </div>
+                  </div>
+                </>
+              );
+            })()
+          ) : (
+            <>
+              <div className="bar">
+                <span className="label">{t.latest}</span>
+              </div>
+              <div className="body">
+                <div className="text idle">{t.waiting.replace(/…$/, '')}</div>
+              </div>
+            </>
+          )}
+        </div>
       </section>
 
       {/* 手機友善 3×2 對齊語言網格 ＋ 字級控制列 */}
@@ -418,9 +566,7 @@ function Rx({ data }: { data: AppData }) {
 
       {/* 折疊式進階設定 */}
       <details className="card" style={{ marginTop: 14 }}>
-        <summary style={{ cursor: 'pointer', fontWeight: 700 }}>
-          {settings.lang === 'en' ? 'Advanced Settings' : '進階設定'}
-        </summary>
+        <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{t.advancedTitle}</summary>
         <div className="stack" style={{ marginTop: 12 }}>
           {running && !PASSENGER_ONLY && (
             <div className="status">
@@ -469,42 +615,40 @@ function Rx({ data }: { data: AppData }) {
         <h2>{t.history}</h2>
         {view.history.length === 0 ? (
           <p className="small muted" style={{ margin: 0 }}>
-            {settings.lang === 'en'
-              ? 'No broadcasts received yet.'
-              : '尚無廣播紀錄，收到廣播後將自動保留於此'}
+            {t.noHistory}
           </p>
         ) : (
           <ol className="log" reversed>
-            {view.history.map((a) => {
-              const tr = render(a);
-              return (
-                <li key={a.id} data-testid="history-item" data-shown={a.shown}>
-                  {a.meta.emergency && <span className="badge emg">{t.emergency}</span>} {tr.text}
-                  <div className="small muted">
-                    {clock(a.at)}・{platformLabel(a.msg.platform)}
-                  </div>
-                </li>
-              );
-            })}
+            {historyItems}
           </ol>
         )}
       </section>
 
-      {emergency && (
-        <div
-          className="emergency"
-          role="alertdialog"
-          aria-modal="true"
-          aria-live="assertive"
-          data-testid="emergency"
-        >
-          <div className="title">⚠ {t.emergency}</div>
-          <div className="text">{render(emergency).text}</div>
-          <button onClick={() => setEmergency(null)} autoFocus>
-            {t.acknowledge}
-          </button>
-        </div>
-      )}
+      {emergency &&
+        (() => {
+          const tr = render(emergency);
+          return (
+            <div
+              className="emergency"
+              role="alertdialog"
+              aria-modal="true"
+              aria-live="assertive"
+              aria-labelledby={`${emgId}-title`}
+              aria-describedby={`${emgId}-text`}
+              data-testid="emergency"
+            >
+              <div className="title" id={`${emgId}-title`}>
+                ⚠ {t.emergency}
+              </div>
+              <div className="text" id={`${emgId}-text`} lang={tr.lang}>
+                {tr.text}
+              </div>
+              <button onClick={() => setEmergency(null)} autoFocus>
+                {t.acknowledge}
+              </button>
+            </div>
+          );
+        })()}
     </div>
   );
 }

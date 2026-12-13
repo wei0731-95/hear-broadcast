@@ -57,9 +57,13 @@ export async function keepScreenOn(): Promise<(() => void) | null> {
     .wakeLock;
   if (!wl) return null;
   let sentinel: WakeLockSentinel | null = null;
+  let released = false;
   const acquire = async () => {
     try {
-      sentinel = await wl.request('screen');
+      const s = await wl.request('screen');
+      // 取得的過程中已經釋放：立刻還回去，避免螢幕一直亮著
+      if (released) void s.release().catch(() => {});
+      else sentinel = s;
     } catch {
       sentinel = null;
     }
@@ -70,15 +74,17 @@ export async function keepScreenOn(): Promise<(() => void) | null> {
   await acquire();
   document.addEventListener('visibilitychange', onVis);
   return () => {
+    released = true;
     document.removeEventListener('visibilitychange', onVis);
     void sentinel?.release().catch(() => {});
+    sentinel = null;
   };
 }
 
 // ---------------- 語音合成（TTS） ----------------
 
-/** 語音合成結果 */
-export type SpeakResult = 'done' | 'no-voice' | 'unsupported' | 'error';
+/** 語音合成結果（aborted = 被 AbortSignal 中止） */
+export type SpeakResult = 'done' | 'no-voice' | 'unsupported' | 'error' | 'aborted';
 
 /** 找出指定語言的語音（speechSynthesis 的語音清單可能延遲載入） */
 export async function findVoice(lang: string): Promise<SpeechSynthesisVoice | null> {
@@ -112,18 +118,33 @@ export async function findVoice(lang: string): Promise<SpeechSynthesisVoice | nu
 /**
  * 唸出文字（預設 zh-TW）。TTS 只是讓展示更像真實車站，不是系統核心；
  * 瀏覽器的 TTS 無法指定輸出聲道。
+ * @param signal 中止時立刻停止朗讀並回傳 'aborted'（等語音清單載入時中止也不會再開始唸）
  */
-export async function speak(text: string, lang = 'zh-TW'): Promise<SpeakResult> {
+export async function speak(text: string, lang = 'zh-TW', signal?: AbortSignal): Promise<SpeakResult> {
   if (!('speechSynthesis' in window)) return 'unsupported';
   const voice = await findVoice(lang);
+  if (signal?.aborted) return 'aborted';
   if (!voice) return 'no-voice';
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (r: SpeakResult) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener('abort', onAbort);
+      resolve(r);
+    };
+    // 有些瀏覽器 cancel() 之後不會觸發 end／error，所以中止時直接結束，不等事件
+    const onAbort = () => {
+      speechSynthesis.cancel();
+      finish('aborted');
+    };
     const u = new SpeechSynthesisUtterance(text);
     u.voice = voice;
     u.lang = voice.lang;
     u.rate = 1;
-    u.onend = () => resolve('done');
-    u.onerror = () => resolve('error');
+    u.onend = () => finish('done');
+    u.onerror = () => finish(signal?.aborted ? 'aborted' : 'error');
+    signal?.addEventListener('abort', onAbort, { once: true });
     speechSynthesis.speak(u);
   });
 }

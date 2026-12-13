@@ -141,7 +141,8 @@ export class AutoReceiver {
     if (this.pending >= 0) {
       const i = this.pending;
       this.pending = -1;
-      const r = this.receivers.find((x) => x.cfg === this.cands[i]) ?? this.receivers[i];
+      // 掃描中 receivers 與 cands 一一對應（scanAll 依序建立）；Receiver 會複製 cfg，不能用 === 比對
+      const r = this.receivers[i];
       r.setFullMode();
       this.receivers = [r];
       this.locked = this.cands[i];

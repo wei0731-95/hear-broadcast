@@ -6,12 +6,16 @@
  * - 月台自動判斷：最近 20 秒內收到的訊息中，訊號品質最高者的月台即「目前所在月台」；
  *   只顯示該月台與全站（platform 0）的廣播。聲音天生帶有位置資訊：離喇叭越近、品質越高。
  * - 全站廣播與緊急廣播一律顯示。
- * - 車站：鎖定第一個收到的 stationId；收到其他站的訊號時提示，不顯示內容。
+ * - 車站：鎖定第一個收到的 stationId；收到其他站的訊號時先提示、不顯示內容。
+ *   原車站已經 60 秒沒有任何廣播（乘客搭車到了下一站），或收到的是緊急廣播（聽得到就代表人在那裡）時，
+ *   自動改收新車站；乘客也可以手動改收。
  */
 import type { Message } from '../../modem/protocol.ts';
 
 export const DEDUPE_MS = 30_000;
 export const PLATFORM_WINDOW_MS = 20_000;
+/** 原車站超過這段時間沒有任何廣播，又收到別的車站時，自動改收新車站 */
+export const STATION_SWITCH_MS = 60_000;
 /** 歷史紀錄最多保留幾則（長時間開著時避免無限累積） */
 export const HISTORY_LIMIT = 200;
 
@@ -46,6 +50,8 @@ export type ReceiveStatus = 'new' | 'duplicate' | 'other-station';
 export interface ReceiveResult {
   status: ReceiveStatus;
   announcement: Announcement | null;
+  /** 這則訊息讓接收端自動改收另一個車站時，原本的車站 id */
+  switchedFrom?: number;
 }
 
 interface Observation {
@@ -67,14 +73,23 @@ export class Inbox {
 
   private seen = new Map<string, number>();
   private obs: Observation[] = [];
+  /** 最近一次收到鎖定車站訊息的時間 */
+  private lastHeard = -Infinity;
 
   /** 處理一則解碼成功的訊息 */
   receive(msg: Message, meta: ReceiveMeta, now: number): ReceiveResult {
-    if (this.stationId === null) this.stationId = msg.stationId;
-    if (msg.stationId !== this.stationId) {
-      this.otherStation = msg.stationId;
-      return { status: 'other-station', announcement: null };
+    let switchedFrom: number | undefined;
+    if (this.stationId === null) {
+      this.stationId = msg.stationId;
+    } else if (msg.stationId !== this.stationId) {
+      if (!meta.emergency && now - this.lastHeard < STATION_SWITCH_MS) {
+        this.otherStation = msg.stationId;
+        return { status: 'other-station', announcement: null };
+      }
+      switchedFrom = this.stationId;
+      this.switchStation(msg.stationId, now);
     }
+    this.lastHeard = now;
     // 月台觀測：重複的第二次傳送也算，品質資訊越多判斷越準
     if (msg.platform > 0) this.obs.push({ platform: msg.platform, quality: meta.quality, at: now });
     this.obs = this.obs.filter((o) => now - o.at <= PLATFORM_WINDOW_MS);
@@ -94,7 +109,20 @@ export class Inbox {
     };
     this.history.unshift(a);
     if (this.history.length > HISTORY_LIMIT) this.history.length = HISTORY_LIMIT;
-    return { status: 'new', announcement: a };
+    return { status: 'new', announcement: a, switchedFrom };
+  }
+
+  /**
+   * 改收另一個車站（自動切換，或乘客按「改收這個車站」）。
+   * 月台觀測屬於舊車站，一併清除；去重鍵含 stationId，不需要清。歷史紀錄保留。
+   */
+  switchStation(stationId: number, now: number): void {
+    if (this.stationId === stationId) return;
+    this.stationId = stationId;
+    this.otherStation = null;
+    this.obs = [];
+    // 視為剛收到新車站：原車站的零星訊號要再安靜 60 秒才會切回去，避免來回切換
+    this.lastHeard = now;
   }
 
   /** 設定月台判斷方式 */
@@ -126,5 +154,6 @@ export class Inbox {
     this.history = [];
     this.seen.clear();
     this.obs = [];
+    this.lastHeard = -Infinity;
   }
 }

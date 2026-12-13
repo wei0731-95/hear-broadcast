@@ -3,9 +3,10 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { WithData, type AppData } from '../../app/data.tsx';
-import { ConfirmDialog, PageHead, clock, useConfirm } from '../../app/ui.tsx';
+import { ConfirmDialog, PageHead, clock, useConfirm, useHoldReload } from '../../app/ui.tsx';
 import {
   BroadcastPlayer,
+  PlaybackAborted,
   renderBroadcastWav,
   type BroadcastJob,
   type Phase,
@@ -118,13 +119,18 @@ function StationConsole({ data }: { data: AppData }) {
   const jobMeta = useRef(new Map<number, LogEntry>());
 
   useEffect(() => {
-    playerRef.current = new BroadcastPlayer(setPlayer, (job, err) => {
+    const p = new BroadcastPlayer(setPlayer, (job, err) => {
       const meta = jobMeta.current.get(job.id);
       if (meta) setLog((l) => [{ ...meta, at: Date.now(), error: err?.message }, ...l].slice(0, 200));
-      if (err) setError(err.message);
+      // 手動停止、被緊急廣播中斷只記在廣播紀錄，不當成錯誤
+      if (err && !(err instanceof PlaybackAborted)) setError(err.message);
     });
-    return () => playerRef.current?.stopAll();
+    playerRef.current = p;
+    return () => p.dispose();
   }, []);
+
+  // 播放中延後「有新版本時的自動重新整理」，避免廣播播到一半被中斷
+  useHoldReload(player.current !== null || player.queue.length > 0);
 
   const chooseTemplate = (id: number) => {
     setTplId(id);
@@ -135,6 +141,17 @@ function StationConsole({ data }: { data: AppData }) {
         p2: defaultParam(t, 'p2', station),
       });
   };
+
+  /** 換車站：出口、目的地、月台的選項都跟著換，參數重設成新車站的預設值 */
+  const changeStation = (stationId: number) => {
+    set({ stationId });
+    const st = data.stations.stations.find((x) => x.stationId === stationId);
+    setExitId(st?.exits[0]?.id ?? 1);
+    if (tpl) setParams({ p1: defaultParam(tpl, 'p1', st), p2: defaultParam(tpl, 'p2', st) });
+    setTarget((t) => (st && t > st.platforms ? 1 : t));
+  };
+
+  const emergencyTemplates = data.pack.templates.filter((t) => t.category === 'emergency');
 
   /** 目前編輯中的訊息（不含 seq） */
   const draft = useMemo((): { msg: Message; zh: string } | null => {
@@ -159,7 +176,7 @@ function StationConsole({ data }: { data: AppData }) {
 
   const payloadLen = draft ? encodeMessage(draft.msg).length : 0;
 
-  const makeJob = (msg: Message, zh: string): BroadcastJob => {
+  const makeJob = (msg: Message, zh: string, emergency: boolean): BroadcastJob => {
     const payload = encodeMessage(msg);
     return {
       id: newJobId(),
@@ -172,6 +189,7 @@ function StationConsole({ data }: { data: AppData }) {
       speech: s.speech ? zh : null,
       repeats: s.repeats,
       silent: s.silent,
+      emergency,
     };
   };
 
@@ -182,9 +200,9 @@ function StationConsole({ data }: { data: AppData }) {
         title: '確定送出緊急廣播？',
         body: (
           <p>
-            將對<strong>全站</strong>送出：「{zh}」
+            將對<strong>{msg.platform === 0 ? '全站' : `第 ${msg.platform} 月台`}</strong>送出：「{zh}」
             <br />
-            乘客手機會全螢幕紅色閃爍並震動。
+            乘客手機會全螢幕紅色閃爍並震動。緊急廣播會插隊，並中斷正在播放的一般廣播。
           </p>
         ),
         confirmLabel: '送出緊急廣播',
@@ -194,7 +212,7 @@ function StationConsole({ data }: { data: AppData }) {
     }
     try {
       const full = { ...msg, seq: nextSeq() } as Message;
-      const job = makeJob(full, zh);
+      const job = makeJob(full, zh, emergency);
       jobMeta.current.set(job.id, {
         at: nowMs(),
         platform: full.platform,
@@ -212,9 +230,7 @@ function StationConsole({ data }: { data: AppData }) {
     void send(draft.msg, draft.zh, tab === 'template' && tpl?.category === 'emergency');
   };
 
-  const sendEmergency = (templateId: number) => {
-    const t = data.pack.templates.find((x) => x.id === templateId);
-    if (!t) return setError(`模板庫中找不到緊急模板 #${templateId}`);
+  const sendEmergency = (t: Template) => {
     const p = {
       p1: t.params.some((x) => x.type === 'exit') ? exitId : 0,
       p2: 0,
@@ -242,7 +258,7 @@ function StationConsole({ data }: { data: AppData }) {
   const downloadWav = () => {
     if (!draft) return;
     try {
-      const job = makeJob({ ...draft.msg, seq: 0 } as Message, draft.zh);
+      const job = makeJob({ ...draft.msg, seq: 0 } as Message, draft.zh, false);
       const wav = renderBroadcastWav(job);
       downloadFile(wav as Uint8Array<ArrayBuffer>, `hear-broadcast-${nowMs()}.wav`, 'audio/wav');
     } catch (e) {
@@ -427,17 +443,17 @@ function StationConsole({ data }: { data: AppData }) {
               ))}
             </select>
           </label>
+          {/* 按鈕由模板庫中「緊急」類別的模板產生：在模板管理改編號或新增緊急模板都會跟著更新 */}
           <div className="row">
-            <button className="danger" onClick={() => sendEmergency(10)}>
-              緊急疏散
-            </button>
-            <button className="danger" onClick={() => sendEmergency(11)}>
-              地震警報
-            </button>
-            <button className="danger" onClick={() => sendEmergency(12)}>
-              火災
-            </button>
+            {emergencyTemplates.map((t) => (
+              <button key={t.id} className="danger" onClick={() => sendEmergency(t)}>
+                {t.name}
+              </button>
+            ))}
           </div>
+          {emergencyTemplates.length === 0 && (
+            <p className="warn small">模板庫中沒有「緊急」類別的模板，請到模板管理新增。</p>
+          )}
         </section>
         <section className="card stack" aria-label="播放佇列">
           <h2>播放佇列</h2>
@@ -493,7 +509,7 @@ function StationConsole({ data }: { data: AppData }) {
           </p>
           <label className="field">
             車站
-            <select value={s.stationId} onChange={(e) => set({ stationId: Number(e.target.value) })}>
+            <select value={s.stationId} onChange={(e) => changeStation(Number(e.target.value))}>
               {data.stations.stations.map((x) => (
                 <option key={x.stationId} value={x.stationId}>
                   {x.name.zh}（#{x.stationId}）
