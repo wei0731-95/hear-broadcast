@@ -62,3 +62,11 @@ test('乘客端：收到廣播、月台篩選、緊急畫面、防偽', async ({
   await page.getByRole('button', { name: 'English' }).click();
   await expect(page.getByTestId('board-text')).toHaveText(text(3, 'en'));
 });
+
+test('乘客端：不提供台語、客語字幕，之前選台語的人改用中文', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('hb:rx', JSON.stringify({ lang: 'nan' })));
+  await page.goto('/#/rx');
+  const langs = page.getByRole('group', { name: '字幕語言' });
+  await expect(langs.getByRole('button')).toHaveText(['中文', 'English', '日本語', '한국어']);
+  await expect(langs.getByRole('button', { name: '中文' })).toHaveAttribute('aria-pressed', 'true');
+});
