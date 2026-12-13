@@ -9,7 +9,10 @@ import type { LevelInfo, RxMode, WorkerFailure, WorkerMessage } from '../../audi
 import { LANG_LABELS, LANG_TAGS, LANGS, type Lang } from '../../data/schema.ts';
 import { UI, uiLangFor, type UiDict } from '../../i18n/index.ts';
 import { CANDIDATES, LOW_BAND_F0, MODES, type ModemConfig } from '../../modem/config.ts';
-import { ProtocolError, decodeMessage, isNewerPack } from '../../modem/protocol.ts';
+import { ProtocolError, decodePacket, encodeMessage, isNewerPack } from '../../modem/protocol.ts';
+import { SignatureCollector, verifySignature } from '../../auth/signature.ts';
+import { toHex } from '../../auth/sha256.ts';
+import { TokenVerifier } from '../../auth/tokens.ts';
 import {
   keepScreenOn,
   loadSetting,
@@ -19,7 +22,7 @@ import {
   VIBRATE_NORMAL,
 } from '../../platform/index.ts';
 import { PackTranslator, type Translation } from '../../services/index.ts';
-import { Inbox, type Announcement } from './inbox.ts';
+import { Inbox, type Announcement, type SignatureState } from './inbox.ts';
 
 interface RxSettings {
   lang: Lang;
@@ -175,15 +178,20 @@ function Rx({ data }: { data: AppData }) {
     return ib;
   });
   const [view, setView] = useState<InboxView>({ stationId: null, history: [], platform: null });
-  const refresh = useCallback(
-    () =>
-      setView({
-        stationId: inbox.stationId,
-        history: [...inbox.history],
-        platform: inbox.currentPlatform(Date.now()),
-      }),
-    [inbox],
-  );
+  const refresh = useCallback(() => {
+    const now = Date.now();
+    inbox.expireSignatures(now);
+    setView({
+      stationId: inbox.stationId,
+      history: [...inbox.history],
+      platform: inbox.currentPlatform(now),
+    });
+  }, [inbox]);
+  /** 防偽：時間槽令牌（收到就驗證）與緊急廣播的簽章片段 */
+  const verifier = useMemo(() => new TokenVerifier(data.trust), [data.trust]);
+  const [signatures] = useState(() => new SignatureCollector());
+  /** 因為無法驗證而隱藏的一般廣播數 */
+  const [hiddenUnverified, setHiddenUnverified] = useState(0);
   const pipeline = useRef<ReceiverPipeline | null>(null);
   const releaseWake = useRef<(() => void) | null>(null);
   /** 最近一次收到 DSP 狀態回報的時間（有音訊在跑、DSP 也正常時，約每 100 ms 一次） */
@@ -215,31 +223,58 @@ function Rx({ data }: { data: AppData }) {
     return st ? st.name[settings.lang] || st.name.zh : `#${id}`;
   };
 
+  /** 簽章收齊後驗證，更新對應緊急廣播的狀態 */
+  const checkSignature = useCallback(
+    async (stationId: number, done: { message: Uint8Array; signature: Uint8Array }) => {
+      const key = data.trust.publicKey(stationId);
+      const r = key ? await verifySignature(key, done.message, done.signature) : 'unsupported';
+      const state: SignatureState = r === 'verified' ? 'verified' : r === 'failed' ? 'failed' : 'unavailable';
+      const target = toHex(done.message);
+      const match = (a: Announcement) =>
+        a.msg.stationId === stationId && toHex(encodeMessage(a.msg)) === target;
+      if (inbox.setSignature(match, state)) refresh();
+    },
+    [data.trust, inbox, refresh],
+  );
+
   const onEvent = useCallback(
     (e: WorkerMessage | WorkerFailure) => {
       if (!e.ok) {
         setCounts((c) => ({ ...c, fail: c.fail + 1 }));
         return;
       }
-      let msg;
+      let pkt;
       try {
-        msg = decodeMessage(e.payload);
+        pkt = decodePacket(e.payload);
       } catch (err) {
         if (err instanceof ProtocolError) setCounts((c) => ({ ...c, fail: c.fail + 1 }));
         return;
       }
+      const now = Date.now();
+      setCounts((c) => ({ ...c, ok: c.ok + 1 }));
+      if (pkt.type === 'signature') {
+        const done = signatures.addPart(pkt.stationId, pkt.seq, pkt.part, pkt.data, now);
+        if (done) void checkSignature(pkt.stationId, done);
+        return;
+      }
+      const msg = pkt;
 
       const tpl =
         msg.type === 'template' ? data.pack.templates.find((x) => x.id === msg.templateId) : undefined;
       if (msg.type === 'template' && isNewerPack(msg.packVersion, data.pack.packVersion))
         setPackOutdated(true);
       const emergencyMsg = tpl?.category === 'emergency';
-      setCounts((c) => ({ ...c, ok: c.ok + 1 }));
+      const verified = verifier.verify(msg.stationId, msg.token!, now).ok;
       const r = inbox.receive(
         msg,
-        { quality: e.quality, fixed: e.fixed, combined: e.combined, emergency: emergencyMsg },
-        Date.now(),
+        { quality: e.quality, fixed: e.fixed, combined: e.combined, emergency: emergencyMsg, verified },
+        now,
       );
+      if (r.status === 'new' && !verified && !emergencyMsg) setHiddenUnverified((n) => n + 1);
+      if (emergencyMsg) {
+        const done = signatures.addMessage(msg.stationId, msg.seq, Uint8Array.from(e.payload), now);
+        if (done) void checkSignature(msg.stationId, done);
+      }
       if (r.status === 'other-station') setNotice({ kind: 'other-station', stationId: msg.stationId });
       if (r.switchedFrom !== undefined) setNotice({ kind: 'switched', stationId: msg.stationId });
       if (r.status === 'new' && r.announcement?.shown) {
@@ -254,7 +289,7 @@ function Rx({ data }: { data: AppData }) {
       }
       refresh();
     },
-    [data.pack, inbox, refresh],
+    [data.pack, inbox, refresh, verifier, signatures, checkSignature],
   );
 
   /** 乘客手動改收另一個車站 */
@@ -375,13 +410,37 @@ function Rx({ data }: { data: AppData }) {
   const fontLabels: Record<1 | 2 | 3, string> = { 1: t.fontSmall, 2: t.fontMedium, 3: t.fontLarge };
 
   // 歷史紀錄最多 200 則：只在內容或語言改變時重新翻譯，不隨同步分數等狀態每 100 ms 重算
+  /** 緊急廣播的驗證狀態說明；ok = 是否為可放心的狀態 */
+  const authStatus = (a: Announcement): { text: string; ok: boolean } => {
+    switch (a.signature) {
+      case 'verified':
+        return { text: t.authVerified, ok: true };
+      case 'failed':
+        return { text: t.authFailed, ok: false };
+      case 'pending':
+        return a.meta.verified
+          ? { text: t.authPending, ok: true }
+          : { text: t.authPendingUnverified, ok: false };
+      default:
+        if (a.meta.verified) return { text: t.authTokenOnly, ok: true };
+        return { text: a.signature === 'unavailable' ? t.authUnavailable : t.authMissing, ok: false };
+    }
+  };
+  /** latest／emergency 存的是收到當下的物件；簽章狀態更新後，從歷史紀錄取最新的 */
+  const current = (a: Announcement) => view.history.find((x) => x.id === a.id) ?? a;
+
   const historyItems = useMemo(
     () =>
       view.history.map((a) => {
         const tr = render(a);
         return (
           <li key={a.id} data-testid="history-item" data-shown={a.shown}>
-            {a.meta.emergency && <span className="badge emg">{t.emergency}</span>}{' '}
+            {a.meta.emergency && <span className="badge emg">{t.emergency}</span>}
+            {(a.signature === 'failed' || !(a.meta.verified || a.signature === 'verified')) && (
+              <span className="badge unverified" data-testid="unverified-badge">
+                {t.unverifiedBadge}
+              </span>
+            )}{' '}
             <span lang={tr.lang}>{tr.text}</span>
             <div className="small muted">
               {clock(a.at)}・{a.msg.platform === 0 ? t.allStation : t.platformN(a.msg.platform)}
@@ -466,6 +525,12 @@ function Rx({ data }: { data: AppData }) {
       {/* 提示區保持在畫面上（內容改變時螢幕閱讀器才會朗讀） */}
       <div role="status" className="stack notices">
         {packOutdated && <div className="warn">{t.packOutdated}</div>}
+        {data.trustError && <div className="warn">{t.trustUnavailable}</div>}
+        {hiddenUnverified > 0 && (
+          <div className="warn" data-testid="hidden-unverified">
+            {t.unverifiedHidden(hiddenUnverified)}
+          </div>
+        )}
         {notice && (
           <div className="warn row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
             <span>
@@ -488,8 +553,10 @@ function Rx({ data }: { data: AppData }) {
         <div key={flash} className={`board fs-${settings.fontSize} ${flash ? 'flash' : ''}`}>
           {latest ? (
             (() => {
-              const tr = render(latest);
-              const p = latest.msg.platform;
+              const a = current(latest);
+              const tr = render(a);
+              const p = a.msg.platform;
+              const auth = a.meta.emergency ? authStatus(a) : null;
               return (
                 <>
                   <div className="bar">
@@ -502,6 +569,11 @@ function Rx({ data }: { data: AppData }) {
                     <div className="text" data-testid="board-text" lang={tr.lang}>
                       {tr.text}
                     </div>
+                    {auth && (
+                      <div className={`auth small ${auth.ok ? 'ok' : 'warn-text'}`} data-testid="board-auth">
+                        {auth.text}
+                      </div>
+                    )}
                   </div>
                 </>
               );
@@ -626,7 +698,9 @@ function Rx({ data }: { data: AppData }) {
 
       {emergency &&
         (() => {
-          const tr = render(emergency);
+          const a = current(emergency);
+          const tr = render(a);
+          const auth = authStatus(a);
           return (
             <div
               className="emergency"
@@ -642,6 +716,10 @@ function Rx({ data }: { data: AppData }) {
               </div>
               <div className="text" id={`${emgId}-text`} lang={tr.lang}>
                 {tr.text}
+              </div>
+              {/* 驗證狀態不放進 aria-describedby：朗讀先唸內容，驗證狀態變化時由 live region 補充 */}
+              <div className={`auth ${auth.ok ? 'ok' : 'bad'}`} data-testid="auth-status" aria-live="polite">
+                {auth.text}
               </div>
               <button onClick={() => setEmergency(null)} autoFocus>
                 {t.acknowledge}

@@ -17,6 +17,8 @@ import { defaultParam, paramChoices, renderTemplate } from '../../data/render.ts
 import { LANG_LABELS, LANGS, type Station, type Template } from '../../data/schema.ts';
 import { BANDS, LOW_BAND_F0, SYNTH, makeConfig, type ModeName } from '../../modem/config.ts';
 import { packetDuration } from '../../modem/fsk.ts';
+import { authenticate } from '../../auth/station.ts';
+import { demoSecrets } from '../../auth/demoKeys.ts';
 import { MAX_TEXT_BYTES, encodeMessage, utf8Length, type Message } from '../../modem/protocol.ts';
 import { downloadFile, loadSetting, saveSetting } from '../../platform/index.ts';
 import { TemplateSource, TextSource } from '../../services/index.ts';
@@ -190,6 +192,8 @@ function StationConsole({ data }: { data: AppData }) {
       repeats: s.repeats,
       silent: s.silent,
       emergency,
+      // 防偽：播出時才加上令牌（緊急廣播另加簽章）；展示版使用固定金鑰（src/auth/demoKeys.ts）
+      prepare: () => authenticate(msg, demoSecrets(msg.stationId), Date.now(), emergency),
     };
   };
 
@@ -255,11 +259,12 @@ function StationConsole({ data }: { data: AppData }) {
     set({ f0 });
   };
 
-  const downloadWav = () => {
+  const downloadWav = async () => {
     if (!draft) return;
     try {
-      const job = makeJob({ ...draft.msg, seq: 0 } as Message, draft.zh, false);
-      const wav = renderBroadcastWav(job);
+      const emergency = tab === 'template' && tpl?.category === 'emergency';
+      const job = makeJob({ ...draft.msg, seq: 0 } as Message, draft.zh, emergency);
+      const wav = renderBroadcastWav(job, 48000, await job.prepare!());
       downloadFile(wav as Uint8Array<ArrayBuffer>, `hear-broadcast-${nowMs()}.wav`, 'audio/wav');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -615,6 +620,11 @@ function StationConsole({ data }: { data: AppData }) {
             {player.leakage
               ? `低頻洩漏：16 kHz 以下 ${player.leakage.below16kDb.toFixed(0)} dB、18 kHz 以下 ${player.leakage.below18kDb.toFixed(0)} dB ${player.leakage.pass ? '✓' : '✗'}`
               : '低頻洩漏：每次播放前自動檢查'}
+          </p>
+          <p className="warn small" data-testid="auth-note">
+            防偽：每則廣播附加時間槽令牌，緊急廣播另加數位簽章；乘客手機只顯示驗證通過的一般廣播，請確認這台電腦的時間正確（誤差
+            90 秒內）。 目前使用<strong>展示用的公開金鑰</strong>，不具真正的防偽效果，正式上線前須更換（見
+            src/auth/demoKeys.ts）。 下載的 WAV 也帶有令牌，約 90 秒後就會驗證失敗。
           </p>
         </div>
       </details>

@@ -9,6 +9,8 @@
  * - 車站：鎖定第一個收到的 stationId；收到其他站的訊號時先提示、不顯示內容。
  *   原車站已經 60 秒沒有任何廣播（乘客搭車到了下一站），或收到的是緊急廣播（聽得到就代表人在那裡）時，
  *   自動改收新車站；乘客也可以手動改收。
+ * - 防偽：沒通過令牌驗證的一般廣播不顯示；緊急廣播一律顯示，但標示驗證狀態（數位簽章另外驗證）。
+ *   未驗證的訊息不會鎖定或切換車站、不納入月台判斷，也不會讓之後到達的真廣播被當成重複而略過。
  */
 import type { Message } from '../../modem/protocol.ts';
 
@@ -32,7 +34,14 @@ export interface ReceiveMeta {
   combined: boolean;
   /** 是否為緊急類模板 */
   emergency: boolean;
+  /** 時間槽令牌是否驗證通過 */
+  verified: boolean;
 }
+
+/** 緊急廣播的數位簽章狀態：pending = 等待簽章；missing = 逾時沒收到；unavailable = 這支手機無法驗證（不支援或沒有公鑰） */
+export type SignatureState = 'pending' | 'verified' | 'failed' | 'missing' | 'unavailable';
+/** 等簽章多久之後視為沒收到 */
+export const SIGNATURE_WAIT_MS = 40_000;
 
 export interface Announcement {
   /** 唯一 id（去重鍵＋時間） */
@@ -43,6 +52,8 @@ export interface Announcement {
   at: number;
   /** 是否顯示在看板上（月台篩選後） */
   shown: boolean;
+  /** 緊急廣播的數位簽章狀態（一般廣播沒有） */
+  signature?: SignatureState;
 }
 
 export type ReceiveStatus = 'new' | 'duplicate' | 'other-station';
@@ -79,7 +90,13 @@ export class Inbox {
   /** 處理一則解碼成功的訊息 */
   receive(msg: Message, meta: ReceiveMeta, now: number): ReceiveResult {
     let switchedFrom: number | undefined;
-    if (this.stationId === null) {
+    if (!meta.verified) {
+      // 未驗證：不影響車站鎖定；別站的一般廣播照舊只提示
+      if (this.stationId !== null && msg.stationId !== this.stationId && !meta.emergency) {
+        this.otherStation = msg.stationId;
+        return { status: 'other-station', announcement: null };
+      }
+    } else if (this.stationId === null) {
       this.stationId = msg.stationId;
     } else if (msg.stationId !== this.stationId) {
       if (!meta.emergency && now - this.lastHeard < STATION_SWITCH_MS) {
@@ -89,12 +106,15 @@ export class Inbox {
       switchedFrom = this.stationId;
       this.switchStation(msg.stationId, now);
     }
-    this.lastHeard = now;
-    // 月台觀測：重複的第二次傳送也算，品質資訊越多判斷越準
-    if (msg.platform > 0) this.obs.push({ platform: msg.platform, quality: meta.quality, at: now });
+    if (meta.verified) {
+      this.lastHeard = now;
+      // 月台觀測：重複的第二次傳送也算，品質資訊越多判斷越準
+      if (msg.platform > 0) this.obs.push({ platform: msg.platform, quality: meta.quality, at: now });
+    }
     this.obs = this.obs.filter((o) => now - o.at <= PLATFORM_WINDOW_MS);
 
-    const key = `${msg.stationId}/${msg.platform}/${msg.seq}/${fingerprint(msg)}`;
+    // 驗證與否分開去重：偽造的副本先到，也不會讓真的廣播被當成重複
+    const key = `${msg.stationId}/${msg.platform}/${msg.seq}/${fingerprint(msg)}/${meta.verified ? 'v' : 'u'}`;
     for (const [k, t] of this.seen) if (now - t > DEDUPE_MS) this.seen.delete(k);
     const prev = this.seen.get(key);
     if (prev !== undefined && now - prev <= DEDUPE_MS) return { status: 'duplicate', announcement: null };
@@ -106,6 +126,7 @@ export class Inbox {
       meta,
       at: now,
       shown: this.isVisible(msg, meta, now),
+      signature: meta.emergency ? 'pending' : undefined,
     };
     this.history.unshift(a);
     if (this.history.length > HISTORY_LIMIT) this.history.length = HISTORY_LIMIT;
@@ -142,9 +163,30 @@ export class Inbox {
 
   /** 這則訊息是否應該顯示 */
   isVisible(msg: Message, meta: ReceiveMeta, now: number): boolean {
-    if (meta.emergency || msg.platform === 0) return true;
+    if (meta.emergency) return true;
+    if (!meta.verified) return false;
+    if (msg.platform === 0) return true;
     const p = this.currentPlatform(now);
     return p === null || p === msg.platform;
+  }
+
+  /**
+   * 更新緊急廣播的簽章狀態（match 選出要更新的廣播）；有更新時回傳 true。
+   * 換成新物件，讓 React 重新繪製。
+   */
+  setSignature(match: (a: Announcement) => boolean, state: SignatureState): boolean {
+    let changed = false;
+    this.history = this.history.map((a) => {
+      if (!a.signature || a.signature === 'verified' || !match(a)) return a;
+      changed = true;
+      return { ...a, signature: state };
+    });
+    return changed;
+  }
+
+  /** 等太久還沒收到簽章的緊急廣播標成 missing */
+  expireSignatures(now: number): boolean {
+    return this.setSignature((a) => a.signature === 'pending' && now - a.at > SIGNATURE_WAIT_MS, 'missing');
   }
 
   /** 重新開始（換站或使用者清除） */

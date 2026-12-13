@@ -13,6 +13,7 @@ import {
   type StationsFile,
   type TemplatePack,
 } from './schema.ts';
+import { TrustStore, trustFileSchema } from '../auth/trust.ts';
 
 export interface TemplateRepository {
   loadPack(): Promise<TemplatePack>;
@@ -51,6 +52,13 @@ export class BundledRepository implements TemplateRepository, StationRepository 
 
   async loadStations(): Promise<StationsFile> {
     return parseWith(stationsFileSchema, await fetchJson(`${this.base}data/stations.json`), 'stations.json');
+  }
+
+  /** 防偽信任資料（公鑰與雜湊鏈錨點，見 src/auth/trust.ts） */
+  async loadTrust(): Promise<TrustStore> {
+    return new TrustStore(
+      parseWith(trustFileSchema, await fetchJson(`${this.base}data/trust.json`), 'trust.json'),
+    );
   }
 }
 

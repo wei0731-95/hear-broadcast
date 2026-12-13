@@ -57,7 +57,8 @@ export default defineConfig(({ mode }) => {
             {
               urlPattern: ({ url }) =>
                 url.pathname.endsWith('/data/template-pack.json') ||
-                url.pathname.endsWith('/data/stations.json'),
+                url.pathname.endsWith('/data/stations.json') ||
+                url.pathname.endsWith('/data/trust.json'),
               handler: 'StaleWhileRevalidate',
               options: { cacheName: 'hb-data' },
             },

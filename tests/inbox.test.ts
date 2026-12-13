@@ -1,6 +1,12 @@
 // 測試 6：月台篩選與去重
 import { describe, expect, it } from 'vitest';
-import { HISTORY_LIMIT, Inbox, STATION_SWITCH_MS, type ReceiveMeta } from '../src/features/rx/inbox.ts';
+import {
+  HISTORY_LIMIT,
+  Inbox,
+  SIGNATURE_WAIT_MS,
+  STATION_SWITCH_MS,
+  type ReceiveMeta,
+} from '../src/features/rx/inbox.ts';
 import type { Message } from '../src/modem/protocol.ts';
 
 const tpl = (platform: number, seq: number, templateId = 3, stationId = 1): Message => ({
@@ -13,11 +19,12 @@ const tpl = (platform: number, seq: number, templateId = 3, stationId = 1): Mess
   p1: 0,
   p2: 0,
 });
-const meta = (quality: number, emergency = false): ReceiveMeta => ({
+const meta = (quality: number, emergency = false, verified = true): ReceiveMeta => ({
   quality,
   fixed: 0,
   combined: false,
   emergency,
+  verified,
 });
 
 describe('月台篩選與去重', () => {
@@ -154,5 +161,58 @@ describe('換車站', () => {
     expect(inbox.otherStation).toBeNull();
     expect(inbox.receive(tpl(1, 2, 3, 9), meta(0.8), 3_000).status).toBe('new');
     expect(inbox.receive(tpl(1, 3), meta(0.8), 4_000).status).toBe('other-station');
+  });
+});
+
+describe('防偽', () => {
+  it('未驗證的一般廣播不顯示；未驗證的緊急廣播照樣顯示並等待簽章', () => {
+    const inbox = new Inbox();
+    inbox.receive(tpl(1, 1), meta(0.8), 0);
+    expect(inbox.receive(tpl(1, 2), meta(0.9, false, false), 1_000).announcement!.shown).toBe(false);
+    expect(inbox.receive(tpl(0, 3), meta(0.9, false, false), 2_000).announcement!.shown).toBe(false);
+    const emg = inbox.receive(tpl(0, 4, 10), meta(0.9, true, false), 3_000).announcement!;
+    expect(emg.shown).toBe(true);
+    expect(emg.signature).toBe('pending');
+  });
+
+  it('偽造的副本先到，也不會讓真的廣播被當成重複', () => {
+    const inbox = new Inbox();
+    inbox.receive(tpl(1, 1), meta(0.8), 0);
+    expect(inbox.receive(tpl(1, 2), meta(0.8, false, false), 1_000).status).toBe('new');
+    const real = inbox.receive(tpl(1, 2), meta(0.8), 2_000);
+    expect(real.status).toBe('new');
+    expect(real.announcement!.shown).toBe(true);
+  });
+
+  it('未驗證的訊息不會鎖定、切換車站，也不影響月台判斷', () => {
+    const inbox = new Inbox();
+    inbox.receive(tpl(2, 1, 3, 9), meta(0.99, false, false), 0);
+    expect(inbox.stationId).toBeNull();
+    inbox.receive(tpl(1, 2), meta(0.5), 1_000);
+    expect(inbox.stationId).toBe(1);
+    inbox.receive(tpl(2, 3), meta(0.99, false, false), 2_000);
+    expect(inbox.currentPlatform(2_000)).toBe(1);
+    // 別站的未驗證緊急廣播：顯示，但不改收
+    const r = inbox.receive(tpl(0, 4, 10, 9), meta(0.9, true, false), STATION_SWITCH_MS * 3);
+    expect(r.announcement!.shown).toBe(true);
+    expect(inbox.stationId).toBe(1);
+    expect(inbox.receive(tpl(1, 5, 3, 9), meta(0.9, false, false), STATION_SWITCH_MS * 3).status).toBe(
+      'other-station',
+    );
+  });
+
+  it('簽章狀態更新與逾時', () => {
+    const inbox = new Inbox();
+    inbox.receive(tpl(0, 1, 10), meta(0.9, true), 0);
+    inbox.receive(tpl(0, 2, 11), meta(0.9, true), 1_000);
+    expect(inbox.setSignature((a) => a.msg.seq === 1, 'verified')).toBe(true);
+    expect(inbox.expireSignatures(1_000 + SIGNATURE_WAIT_MS + 1)).toBe(true);
+    const bySeq = (seq: number) => inbox.history.find((a) => a.msg.seq === seq)!.signature;
+    expect(bySeq(1)).toBe('verified');
+    expect(bySeq(2)).toBe('missing');
+    // 已驗證的不會被改掉；逾時後收到簽章仍可更新
+    expect(inbox.setSignature((a) => a.msg.seq === 1, 'failed')).toBe(false);
+    inbox.setSignature((a) => a.msg.seq === 2, 'verified');
+    expect(bySeq(2)).toBe('verified');
   });
 });

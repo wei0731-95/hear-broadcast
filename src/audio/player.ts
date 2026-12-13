@@ -7,7 +7,10 @@
  *   3. 重送次數 2 時，再送一次相同 seq 的高頻訊號（語音關閉時兩次間隔 1 秒）
  *
  * 緊急廣播插隊：排在所有一般廣播前面，並立刻中斷正在播放的一般廣播。
+ *
+ * 防偽：播放前才呼叫 job.prepare() 加上播出時間的令牌；緊急廣播的簽章片段緊接在第一次訊息後面送出。
  */
+import type { AuthenticatedFrames } from '../auth/station.ts';
 import type { ModemConfig } from '../modem/config.ts';
 import { synthesize } from '../modem/fsk.ts';
 import { checkLeakage, type LeakageReport } from '../modem/leakage.ts';
@@ -31,6 +34,8 @@ export interface BroadcastJob {
   silent: boolean;
   /** 緊急廣播：插隊並中斷正在播放的一般廣播 */
   emergency: boolean;
+  /** 播放前產生實際送出的封包（加上令牌與簽章）；沒有時直接送 payload */
+  prepare?: () => Promise<AuthenticatedFrames>;
 }
 
 export type Phase = 'signal' | 'speech' | 'gap' | 'repeat';
@@ -45,12 +50,40 @@ export interface PlayerState {
 }
 
 /** 產生並檢查高頻訊號；洩漏超過門檻時丟出錯誤，不得播放 */
-export function buildSignal(job: BroadcastJob, fs: number): { signal: Float32Array; leakage: LeakageReport } {
-  const signal = synthesize(job.payload, job.cfg, fs, job.amp);
+export function buildSignal(
+  job: BroadcastJob,
+  fs: number,
+  payload: Uint8Array = job.payload,
+): { signal: Float32Array; leakage: LeakageReport } {
+  const signal = synthesize(payload, job.cfg, fs, job.amp);
   const leakage = checkLeakage(signal, fs, job.cfg.f0);
   // 最高原則「不打擾聽得到的人」：洩漏超過門檻一律拒絕播放（不可停用）
   if (!leakage.pass) throw new LeakageError(leakage);
   return { signal, leakage };
+}
+
+/** 封包之間的間隔（秒） */
+const FRAME_GAP_S = 0.25;
+
+/** 訊息與簽章片段依序接成一段訊號（每段都做洩漏檢查）；回傳訊息本身的訊號與整段訊號 */
+function buildFrames(
+  job: BroadcastJob,
+  fs: number,
+  frames: AuthenticatedFrames,
+): { message: Float32Array; all: Float32Array; leakage: LeakageReport } {
+  const first = buildSignal(job, fs, frames.payload);
+  const parts = [first.signal];
+  for (const f of frames.signatureFrames) {
+    parts.push(new Float32Array(Math.round(fs * FRAME_GAP_S)));
+    parts.push(buildSignal(job, fs, f).signal);
+  }
+  const all = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) {
+    all.set(p, o);
+    o += p.length;
+  }
+  return { message: first.signal, all, leakage: first.leakage };
 }
 
 export class LeakageError extends Error {
@@ -78,15 +111,22 @@ export function insertByPriority(queue: readonly BroadcastJob[], job: BroadcastJ
   return out;
 }
 
-/** 把整則廣播（不含 TTS）組成雙聲道，供下載 WAV */
-export function renderBroadcastWav(job: BroadcastJob, fs = 48000): Uint8Array {
-  const { signal } = buildSignal(job, fs);
+/**
+ * 把整則廣播（不含 TTS）組成雙聲道，供下載 WAV。
+ * frames：已加上令牌（與簽章）的封包；令牌只在產生後約 90 秒內有效，下載的 WAV 過了就會驗證失敗。
+ */
+export function renderBroadcastWav(
+  job: BroadcastJob,
+  fs = 48000,
+  frames: AuthenticatedFrames = { payload: job.payload, signatureFrames: [] },
+): Uint8Array {
+  const { message, all } = buildFrames(job, fs, frames);
   let st: Stereo | null = null;
   if (job.chime && !job.silent) st = mixInto(st, chime(fs), job.route, 0);
-  st = mixInto(st, signal, job.route, 0);
+  st = mixInto(st, all, job.route, 0);
   if (job.repeats > 1) {
     const start = st.left.length + fs; // 間隔 1 秒
-    st = mixInto(st, signal, job.route, start);
+    st = mixInto(st, message, job.route, start);
   }
   limitPeak(st);
   const tail = Math.round(fs * 0.3);
@@ -262,17 +302,19 @@ export class BroadcastPlayer {
   private async playJob(job: BroadcastJob, signal: AbortSignal): Promise<void> {
     const ctx = this.audio();
     const fs = ctx.sampleRate;
-    let built: ReturnType<typeof buildSignal>;
+    const frames = job.prepare ? await job.prepare() : { payload: job.payload, signatureFrames: [] };
+    if (signal.aborted) return;
+    let built: ReturnType<typeof buildFrames>;
     try {
-      built = buildSignal(job, fs);
+      built = buildFrames(job, fs, frames);
     } catch (e) {
       if (e instanceof LeakageError) this.leakage = e.report;
       throw e;
     }
     this.leakage = built.leakage;
-    const hf = built.signal;
-    // 1. 叮咚＋第一次高頻訊號
-    let st = mixInto(null, hf, job.route, 0);
+    const hf = built.message;
+    // 1. 叮咚＋第一次高頻訊號（緊急廣播後面接著簽章片段）
+    let st = mixInto(null, built.all, job.route, 0);
     if (job.chime && !job.silent) st = mixInto(st, chime(fs), job.route, 0);
     this.setPhase(job, 'signal', 0);
     await this.playStereo(st, signal, (p) => this.setPhase(job, 'signal', p));

@@ -438,6 +438,11 @@ details[open] > summary::before {
   background: var(--danger);
   color: #fff;
 }
+.badge.unverified {
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  border: 1px solid var(--warn-line);
+}
 
 /* 狀態列 */
 .status {
@@ -642,6 +647,30 @@ details[open] > summary::before {
   font-family: var(--round);
   font-size: clamp(26px, 7vw, 46px);
   line-height: 1.35;
+}
+/* 緊急畫面的驗證狀態 */
+.emergency .auth {
+  font-size: clamp(16px, 4.2vw, 22px);
+  max-width: 36em;
+  padding: 8px 18px;
+  border-radius: 16px;
+}
+.emergency .auth.ok {
+  background: rgba(255, 255, 255, 0.16);
+}
+.emergency .auth.bad {
+  background: #fff3c4;
+  color: #5c3b00;
+  font-weight: 700;
+}
+/* 看板上的驗證狀態 */
+.board .auth {
+  margin-top: 10px;
+  color: var(--board-sub);
+}
+.board .auth.warn-text {
+  color: #ffd166;
+  font-weight: 700;
 }
 .emergency button {
   background: #fff;
