@@ -61,7 +61,6 @@ export default function AdminPage() {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
-  const [onlyReview, setOnlyReview] = useState(false);
   const [tab, setTab] = useState<'templates' | 'stations'>('templates');
   const [confirmReq, confirm] = useConfirm();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -98,7 +97,7 @@ export default function AdminPage() {
   if (!pack || !stations) return <p role="status">載入中…</p>;
 
   const station = stations.stations[0];
-  const list = pack.templates.filter((t) => !onlyReview || LANGS.some((l) => t.needsReview[l]));
+  const list = pack.templates;
   const editingTpl = editing === null ? null : pack.templates[editing];
 
   const updateTemplate = (index: number, t: Template) => {
@@ -257,14 +256,9 @@ export default function AdminPage() {
                 新增模板
               </button>
             </div>
-            <label className="chk">
-              <input type="checkbox" checked={onlyReview} onChange={(e) => setOnlyReview(e.target.checked)} />
-              只顯示有待校對翻譯的模板
-            </label>
             <ul className="log" style={{ listStyle: 'none', paddingLeft: 0, maxHeight: 'none' }}>
               {list.map((t) => {
                 const index = pack.templates.indexOf(t);
-                const review = LANGS.filter((l) => t.needsReview[l]);
                 return (
                   <li key={index}>
                     <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -272,8 +266,7 @@ export default function AdminPage() {
                         <strong>
                           #{t.id} {t.name}
                         </strong>{' '}
-                        {t.category === 'emergency' && <span className="badge emg">緊急</span>}{' '}
-                        {review.length > 0 && <span className="badge review">待校對 {review.length}</span>}
+                        {t.category === 'emergency' && <span className="badge emg">緊急</span>}
                       </span>
                       <span className="row">
                         <button aria-pressed={editing === index} onClick={() => setEditing(index)}>
@@ -466,17 +459,7 @@ function TemplateEditor({
       </div>
       {LANGS.map((l: Lang) => (
         <div key={l} className="stack" style={{ borderTop: '1px solid var(--line)', paddingTop: 8 }}>
-          <div className="row" style={{ justifyContent: 'space-between' }}>
-            <strong>{LANG_LABELS[l]}</strong>
-            <label className="chk small">
-              <input
-                type="checkbox"
-                checked={t.needsReview[l]}
-                onChange={(e) => onChange({ ...t, needsReview: { ...t.needsReview, [l]: e.target.checked } })}
-              />
-              待校對
-            </label>
-          </div>
+          <strong>{LANG_LABELS[l]}</strong>
           <textarea
             aria-label={`${LANG_LABELS[l]}文字`}
             value={t.text[l]}

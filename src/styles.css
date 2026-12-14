@@ -430,10 +430,6 @@ details[open] > summary::before {
   background: var(--line);
   color: var(--ink);
 }
-.badge.review {
-  background: var(--warn-bg);
-  color: var(--warn-ink);
-}
 .badge.emg {
   background: var(--danger);
   color: #fff;
