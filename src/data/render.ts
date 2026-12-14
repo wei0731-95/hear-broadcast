@@ -2,7 +2,7 @@
  * 模板文字的佔位符替換與驗證。
  * 佔位符：{p1}、{p2}（依參數型別解讀：數字、目的地站名、出口、月台）、{station}（目前車站名稱）。
  */
-import { LANGS, type Lang, type Station, type Template, type TemplatePack } from './schema.ts';
+import { CAPTION_LANGS, type Lang, type Station, type Template, type TemplatePack } from './schema.ts';
 
 /** 模板文字中所有佔位符名稱 */
 export const placeholdersOf = (text: string): string[] => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
@@ -87,6 +87,7 @@ export interface TemplateIssue {
 
 /**
  * 驗證單一模板：佔位符是否都有對應參數、文字有沒有缺漏、參數定義是否合理。
+ * 只檢查介面上用得到的語言（CAPTION_LANGS）；台語、客語的舊翻譯留在資料裡，不再檢查。
  */
 export function validateTemplate(t: Template): TemplateIssue[] {
   const issues: TemplateIssue[] = [];
@@ -95,7 +96,7 @@ export function validateTemplate(t: Template): TemplateIssue[] {
   for (const p of t.params)
     if (p.type === 'number' && p.min > p.max)
       issues.push({ templateId: t.id, message: `${p.key} 最小值大於最大值` });
-  for (const lang of LANGS) {
+  for (const lang of CAPTION_LANGS) {
     const text = t.text[lang]?.trim();
     if (!text) {
       issues.push({ templateId: t.id, lang, message: '文字缺漏' });

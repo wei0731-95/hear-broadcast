@@ -1,6 +1,6 @@
 /**
  * 介面文字（繁體中文為主，乘客端提供英文）。
- * 字幕語言選中文、台語、客語時使用繁體中文介面；選 English、日本語、한국어 時使用英文介面
+ * 字幕語言選中文時使用繁體中文介面；選 English、日本語、한국어 時使用英文介面
  * （外國旅客多半看得懂英文，看不懂中文按鈕）。
  */
 const zh = {
@@ -26,7 +26,6 @@ const zh = {
   okFail: (ok: number, fail: number) => `成功 ${ok}／失敗 ${fail}`,
   fixed: (n: number) => (n ? `自動修正 ${n} 個錯誤` : '無錯誤'),
   combined: '重送合併',
-  needsReview: '翻譯待校對',
   language: '字幕語言',
   fontSize: '字級',
   history: '本次接收紀錄',
@@ -97,7 +96,6 @@ const en: Dict = {
   okFail: (ok, fail) => `OK ${ok} / failed ${fail}`,
   fixed: (n) => (n ? `${n} error(s) corrected` : 'No errors'),
   combined: 'combined retransmission',
-  needsReview: 'Translation under review',
   language: 'Subtitle language',
   fontSize: 'Text size',
   history: 'Received this session',

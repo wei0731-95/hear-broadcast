@@ -7,6 +7,15 @@ import { z } from 'zod';
 export const LANGS = ['zh', 'en', 'ja', 'ko', 'nan', 'hak'] as const;
 export type Lang = (typeof LANGS)[number];
 
+/**
+ * 介面使用的語言：乘客端字幕、站務端廣播預覽、模板管理與模板驗證都只用這幾種。
+ * 台語、客語的翻譯仍留在模板資料（template-pack.json、stations.json），介面不顯示也不能編輯。
+ */
+export const CAPTION_LANGS = ['zh', 'en', 'ja', 'ko'] as const satisfies readonly Lang[];
+export type CaptionLang = (typeof CAPTION_LANGS)[number];
+export const isCaptionLang = (l: unknown): l is CaptionLang =>
+  (CAPTION_LANGS as readonly unknown[]).includes(l);
+
 export const LANG_LABELS: Record<Lang, string> = {
   zh: '中文',
   en: 'English',

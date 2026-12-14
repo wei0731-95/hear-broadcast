@@ -6,7 +6,7 @@ import { WithData, type AppData } from '../../app/data.tsx';
 import { PageHead, clock, illust, useHoldReload } from '../../app/ui.tsx';
 import { PipelineStoppedError, ReceiverPipeline } from '../../audio/receiverPipeline.ts';
 import type { LevelInfo, RxMode, WorkerFailure, WorkerMessage } from '../../audio/protocol.ts';
-import { LANG_LABELS, LANG_TAGS, LANGS, type Lang } from '../../data/schema.ts';
+import { CAPTION_LANGS, isCaptionLang, LANG_LABELS, LANG_TAGS, type CaptionLang } from '../../data/schema.ts';
 import { UI, uiLangFor, type UiDict } from '../../i18n/index.ts';
 import { CANDIDATES, LOW_BAND_F0, MODES, type ModemConfig } from '../../modem/config.ts';
 import { ProtocolError, decodePacket, encodeMessage, isNewerPack } from '../../modem/protocol.ts';
@@ -25,7 +25,7 @@ import { PackTranslator, type Translation } from '../../services/index.ts';
 import { Inbox, type Announcement, type SignatureState } from './inbox.ts';
 
 interface RxSettings {
-  lang: Lang;
+  lang: CaptionLang;
   fontSize: 1 | 2 | 3;
   /** -1 = 自動偵測；否則為 CANDIDATES 的 index */
   band: number;
@@ -37,12 +37,12 @@ interface RxSettings {
  * 依手機的偏好語言清單選第一個支援的字幕語言；都不支援時用英文
  * （看不懂中文的旅客，看得懂英文的機會比較大）。
  */
-function detectInitialLang(): Lang {
+function detectInitialLang(): CaptionLang {
   if (typeof navigator === 'undefined') return 'zh';
   const prefs = navigator.languages?.length ? navigator.languages : [navigator.language];
   for (const tag of prefs) {
     const code = tag.toLowerCase().split('-')[0];
-    if ((LANGS as readonly string[]).includes(code)) return code as Lang;
+    if (isCaptionLang(code)) return code;
   }
   return 'en';
 }
@@ -146,14 +146,18 @@ function MicMeter({ source }: { source: Emitter<number> }) {
 }
 
 function Rx({ data }: { data: AppData }) {
-  const [settings, setSettings] = useState<RxSettings>(() => loadSetting('rx', DEFAULT_SETTINGS));
+  const [settings, setSettings] = useState<RxSettings>(() => {
+    const s = loadSetting('rx', DEFAULT_SETTINGS);
+    // 以前選台語、客語的人（已不提供）改用中文
+    return isCaptionLang(s.lang) ? s : { ...s, lang: 'zh' };
+  });
   const update = (patch: Partial<RxSettings>) =>
     setSettings((s) => {
       const n = { ...s, ...patch };
       saveSetting('rx', n);
       return n;
     });
-  // 介面語言：中文、台語、客語 → 繁體中文；English、日本語、한국어 → 英文
+  // 介面語言：中文 → 繁體中文；English、日本語、한국어 → 英文
   const uiLang = uiLangFor(settings.lang);
   const t = UI[uiLang];
 
@@ -591,18 +595,18 @@ function Rx({ data }: { data: AppData }) {
         </div>
       </section>
 
-      {/* 手機友善 3×2 對齊語言網格 ＋ 字級控制列 */}
+      {/* 手機友善的語言列（4 種字幕語言）＋ 字級控制列 */}
       <div className="card stack" style={{ marginTop: 14, padding: '12px 14px', gap: 10 }}>
         <div
           role="group"
           aria-label={t.language}
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(3, 1fr)',
+            gridTemplateColumns: 'repeat(4, 1fr)',
             gap: 6,
           }}
         >
-          {LANGS.map((l) => (
+          {CAPTION_LANGS.map((l) => (
             <button
               key={l}
               aria-pressed={settings.lang === l}

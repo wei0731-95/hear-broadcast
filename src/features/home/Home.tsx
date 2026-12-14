@@ -18,7 +18,7 @@ const ENTRIES = {
   admin: {
     href: '#/admin',
     title: '模板管理',
-    desc: '編輯廣播模板、6 種語言翻譯與站點設定。',
+    desc: '編輯廣播模板、4 種語言翻譯與站點設定。',
     go: '前往管理',
     art: 'computer_programming_man',
   },
@@ -47,7 +47,7 @@ export default function Home() {
           </h1>
           <p>
             車站喇叭播廣播時，同時送出<strong>人耳聽不到的高頻聲波（19.5 kHz 以上）</strong>
-            。乘客用手機網頁接收，即時顯示中文、English、日本語、한국어、台語、客語字幕，不必加裝任何硬體。
+            。乘客用手機網頁接收，即時顯示中文、English、日本語、한국어字幕，不必加裝任何硬體。
           </p>
         </div>
         <div className="art" aria-hidden="true">
