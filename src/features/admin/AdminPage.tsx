@@ -8,8 +8,8 @@ import { renderTemplate, validatePack, type TemplateIssue } from '../../data/ren
 import { LocalRepository, exportBundle, importBundle } from '../../data/repository.ts';
 import {
   DataFormatError,
+  CAPTION_LANGS,
   LANG_LABELS,
-  LANGS,
   parseWith,
   stationsFileSchema,
   templatePackSchema,
@@ -177,7 +177,7 @@ export default function AdminPage() {
     <>
       <PageHead
         title="模板管理"
-        sub="編輯廣播模板、六種語言的翻譯與車站設定。"
+        sub="編輯廣播模板、四種語言的翻譯與車站設定。"
         art="computer_programming_man"
       />
       <ConfirmDialog req={confirmReq} />
@@ -457,7 +457,7 @@ function TemplateEditor({
           onChange={(e) => setSample({ ...sample, p2: Number(e.target.value) })}
         />
       </div>
-      {LANGS.map((l: Lang) => (
+      {CAPTION_LANGS.map((l: Lang) => (
         <div key={l} className="stack" style={{ borderTop: '1px solid var(--line)', paddingTop: 8 }}>
           <strong>{LANG_LABELS[l]}</strong>
           <textarea
@@ -497,7 +497,7 @@ function LocalizedInputs({
 }) {
   return (
     <div className="row">
-      {LANGS.map((l) => (
+      {CAPTION_LANGS.map((l) => (
         <input
           key={l}
           aria-label={`${label}（${LANG_LABELS[l]}）`}

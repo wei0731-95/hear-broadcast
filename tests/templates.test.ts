@@ -60,6 +60,13 @@ describe('預設模板庫', () => {
     expect(validatePack(dup).some((i) => i.message === 'templateId 重複')).toBe(true);
   });
 
+  it('台語、客語不在介面上，驗證不檢查這兩種語言', () => {
+    const t = structuredClone(pack.templates[0]);
+    t.text.nan = '';
+    t.text.hak = '{p3}';
+    expect(validateTemplate(t)).toEqual([]);
+  });
+
   it('格式錯誤時產生可讀的錯誤訊息', () => {
     expect(() =>
       parseWith(templatePackSchema, { packVersion: 'x', templates: [] }, 'template-pack.json'),

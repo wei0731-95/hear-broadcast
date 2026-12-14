@@ -18,7 +18,7 @@ const ENTRIES = {
   admin: {
     href: '#/admin',
     title: '模板管理',
-    desc: '編輯廣播模板、6 種語言翻譯與站點設定。',
+    desc: '編輯廣播模板、4 種語言翻譯與站點設定。',
     go: '前往管理',
     art: 'computer_programming_man',
   },

@@ -8,8 +8,8 @@ export const LANGS = ['zh', 'en', 'ja', 'ko', 'nan', 'hak'] as const;
 export type Lang = (typeof LANGS)[number];
 
 /**
- * 乘客端可選的字幕語言（站務端廣播預覽也只列這幾種）。台語、客語不提供給乘客；
- * 模板庫仍保留這兩種翻譯，模板管理照常可以看、可以改。
+ * 介面使用的語言：乘客端字幕、站務端廣播預覽、模板管理與模板驗證都只用這幾種。
+ * 台語、客語的翻譯仍留在模板資料（template-pack.json、stations.json），介面不顯示也不能編輯。
  */
 export const CAPTION_LANGS = ['zh', 'en', 'ja', 'ko'] as const satisfies readonly Lang[];
 export type CaptionLang = (typeof CAPTION_LANGS)[number];
